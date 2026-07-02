@@ -81,8 +81,40 @@ def _load_rows(con, sql, cfg, extra_cols, attempts=5):
     return out
 
 
+def _estimate_height(subtype, area_m2, x_mm, y_mm):
+    """Deterministic height estimate (metres) for footprints with no data.
+
+    ~66% of Sydney footprints carry no height, which used to collapse them all
+    onto one default -> a uniform slab city. Storey count is inferred from
+    subtype and footprint area (suburban Sydney heuristics), with a stable
+    per-building jitter keyed off the footprint position so streetscapes vary
+    the way real ones do, and identically on every rebuild.
+    """
+    import zlib
+
+    if subtype == "outbuilding":
+        base = 3.0
+    elif subtype in ("industrial", "transportation", "agricultural", "military"):
+        base = 7.0
+    elif subtype in ("commercial", "service", "entertainment", "medical",
+                     "education", "civic", "religious"):
+        base = 8.0
+    else:  # residential / untyped ML footprints: 1-3 storeys by size
+        if area_m2 < 90:
+            base = 4.0
+        elif area_m2 < 220:
+            base = 5.8
+        elif area_m2 < 450:
+            base = 7.5
+        else:
+            base = 10.0
+    key = np.array([x_mm, y_mm]).round(1).tobytes()
+    u = (zlib.crc32(key) % 1000) / 999.0
+    return base * (0.8 + 0.45 * u)
+
+
 def fetch_buildings(cfg: Config):
-    """-> list of (polygon_model_mm, height_m or None)."""
+    """-> list of (polygon_model_mm, height_m)."""
     con = _connect(cfg)
     sql = f"""
         SELECT ST_AsWKB(geometry) AS wkb, height, num_floors, subtype
@@ -92,12 +124,20 @@ def fetch_buildings(cfg: Config):
     """
     rows = _load_rows(con, sql, cfg, ["height", "num_floors", "subtype"])
     con.close()
-    out = []
-    for geom, height, floors, _sub in rows:
+    out, estimated = [], 0
+    for geom, height, floors, sub in rows:
         h = height if height else (float(floors) * 3.2 if floors else None)
         for poly in _polys(geom):
-            out.append((poly, h))
-    print(f"Overture  : {len(out)} building footprint(s)")
+            poly = _slim(poly)  # ML footprints are wobbly; drop sub-print detail
+            if h is None:
+                c = poly.centroid
+                area_m2 = poly.area / (cfg.scale ** 2)
+                out.append((poly, _estimate_height(sub, area_m2, c.x, c.y)))
+                estimated += 1
+            else:
+                out.append((poly, h))
+    print(f"Overture  : {len(out)} building footprint(s) "
+          f"({len(out) - estimated} with height data, {estimated} estimated)")
     return out
 
 
@@ -129,9 +169,15 @@ def fetch_water(cfg: Config):
     """
     rows = _load_rows(con, sql, cfg, ["subtype"])
     con.close()
-    out = [p for geom, _sub in rows for p in _polys(geom)]
+    out = [_slim(p) for geom, _sub in rows for p in _polys(geom)]
     print(f"Overture  : {len(out)} water polygon(s)")
     return out
+
+
+def _slim(poly, tol_mm=0.04):
+    """Drop vertices below print resolution; keep the polygon on any failure."""
+    s = poly.simplify(tol_mm, preserve_topology=True)
+    return s if (not s.is_empty and s.geom_type == "Polygon" and s.area > 0) else poly
 
 
 def fetch_green(cfg: Config):
@@ -150,7 +196,7 @@ def fetch_green(cfg: Config):
                   AND (subtype IN ({quoted}) OR class IN ({quoted}))
             """
             rows = _load_rows(con, sql, cfg, ["subtype", "class"])
-            out.extend(p for geom, *_ in rows for p in _polys(geom))
+            out.extend(_slim(p) for geom, *_ in rows for p in _polys(geom))
         except Exception as exc:
             print(f"Overture  : base/{type_} skipped ({exc})")
     con.close()

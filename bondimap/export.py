@@ -35,7 +35,8 @@ def _hex_to_3mf(color: str) -> str:
 def _mesh_xml(mesh) -> str:
     v = np.asarray(mesh.vertices, dtype=np.float64)
     f = np.asarray(mesh.faces, dtype=np.int64)
-    verts = "".join(f'<vertex x="{x:.4f}" y="{y:.4f}" z="{z:.4f}"/>' for x, y, z in v)
+    # 3 decimals = 1 µm, far below print resolution; keeps big tiles smaller.
+    verts = "".join(f'<vertex x="{x:.3f}" y="{y:.3f}" z="{z:.3f}"/>' for x, y, z in v)
     tris = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in f)
     return f"<mesh><vertices>{verts}</vertices><triangles>{tris}</triangles></mesh>"
 

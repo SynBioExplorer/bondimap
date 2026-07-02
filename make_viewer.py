@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a self-contained interactive 3D HTML viewer from a generated .3mf.
 
-    python make_viewer.py [output/bondi_r0c0.3mf] [config.json]
+    python make_viewer.py [output/sydney_r0c0.3mf] [config.json]
 
 Loads the meshes, decimates the (smooth) terrain so the file stays reasonable,
 exports a binary GLB, and embeds it as base64 in a single HTML file with a
@@ -35,7 +35,7 @@ def _decimate(mesh, target):
 
 
 def main():
-    src = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("output/bondi_r0c0.3mf")
+    src = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("output/sydney_r0c0.3mf")
     cfg_path = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("config.json")
     colors = {k: v for k, v in json.loads(cfg_path.read_text())["colors"].items()
               if not k.startswith("_")}

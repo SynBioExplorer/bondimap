@@ -13,15 +13,16 @@
     "size_mm": 500.0,
     "base_thickness_mm": 2.0,
     "vertical_exaggeration": 4.0,
-    "building_height_scale": 1.0,
-    "terrain_smoothing_sigma_px": 1.5,
-    "terrain_grid_per_side": 1200
+    "building_height_scale": 1.6,
+    "terrain_smoothing_sigma_px": 0.7,
+    "_grid_comment": "grid = rows*k + 1 so tile seams land exactly on a shared vertex column. 2401 -> 0.208 mm/cell (~5.3 m ground), the print-resolution limit.",
+    "terrain_grid_per_side": 2401
   },
 
   "tiling": {
-    "_comment": "1x1 = a single 500 mm piece (chunk it yourself in the slicer). Set rows/cols to 2 for four 250 mm tiles that fit the 256 mm X1E plate.",
-    "rows": 1,
-    "cols": 1
+    "_comment": "1x1 = a single 500 mm piece (chunk it yourself in the slicer). 2x2 = four 250 mm tiles that fit the 256 mm X1E plate; each 3MF is exported at its own origin.",
+    "rows": 2,
+    "cols": 2
   },
 
   "frame": {
@@ -31,17 +32,18 @@
   },
 
   "features": {
-    "min_feature_mm": 0.6,
-    "buildings": { "default_height_m": 6.0, "min_footprint_mm": 0.6, "min_height_mm": 0.6, "embed_mm": 0.6 },
+    "min_feature_mm": 0.42,
+    "buildings": { "default_height_m": 6.0, "min_footprint_mm": 0.5, "min_height_mm": 0.4, "embed_mm": 0.6, "max_aspect": 12.0 },
     "roads": {
       "thickness_mm": 0.8,
       "offset_mm": 0.4,
+      "_comment": "residential/unclassified widened to 11 m (road reserve incl. verges) so the suburban grid clears min_feature_mm and prints as single-wall lines.",
       "class_width_m": {
         "motorway": 32, "trunk": 26, "primary": 20, "secondary": 16,
-        "tertiary": 12, "residential": 9, "living_street": 8, "unclassified": 9,
+        "tertiary": 12, "residential": 11, "living_street": 11, "unclassified": 11,
         "service": 6, "track": 5, "cycleway": 4, "footway": 3, "path": 3, "steps": 3
       },
-      "default_width_m": 9
+      "default_width_m": 11
     },
     "water": { "level_mm": 2.8, "thickness_mm": 1.6,
                "waves": { "enabled": true, "amplitude_mm": 0.45, "mesh_max_area_mm2": 4.0 } },
@@ -75,19 +77,22 @@
 
   "landmarks": {
     "_comment": "Real models placed at their coordinates, scaled so the longest horizontal extent = size_mm. type 'file' loads an STL/3MF (up = which model axis points up); 'opera_house'/'harbour_bridge' are procedural fallbacks. Use end_a/end_b [lat,lon] to span+orient a bridge between two points; otherwise lat/lon + rotation_deg. Set enabled=true to bake landmarks into the model.",
-    "enabled": false,
+    "enabled": true,
     "items": [
       { "type": "opera_house",
         "lat": -33.8568, "lon": 151.2153, "size_mm": 20, "rotation_deg": -30 },
-      { "type": "file", "file": "habourbridge.stl", "up": "z",
+      { "_comment": "procedural true-proportioned bridge; the supplied habourbridge.stl is ~L/3 wide (toy proportions) and blankets the foreshore at any spanning length - swap back via type:file if preferred.",
+        "type": "harbour_bridge",
         "end_a": [-33.8548, 151.2108], "end_b": [-33.8505, 151.2115],
-        "size_mm": 44, "rotation_deg": 0 }
+        "size_mm": 46, "rotation_deg": 0 },
+      { "type": "sydney_tower",
+        "lat": -33.87045, "lon": 151.20878, "size_mm": 18, "rotation_deg": 0 }
     ]
   },
 
   "output": {
     "dir": "output",
-    "name": "bondi",
+    "name": "sydney",
     "preview": true
   }
 }

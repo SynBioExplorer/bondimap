@@ -79,51 +79,129 @@ def opera_house(size_mm):
 
 
 # --------------------------------------------------------------------------- #
-# Harbour Bridge: steel through-arch + deck + pylons + hangers
+# Harbour Bridge: true-proportioned steel through-arch + deck + pylons
 # --------------------------------------------------------------------------- #
-def harbour_bridge(length_mm):
+def harbour_bridge(length_mm, z_exag=1.6):
+    """True Harbour Bridge proportions (1149 m long, 503 m arch, 49 m deck
+    width, 134 m arch top), vertically exaggerated by z_exag to match the
+    building height scale. The arch is a pair of vertical ribbons (the truss
+    silhouette) rather than tubes - identical from viewing distance and far
+    more printable at a 0.4 mm nozzle.
+    """
     L = length_mm
-    arch_h = 0.26 * L
-    deck_z = 0.11 * L
-    r = 0.016 * L
-    half_w = 0.12 * L
-    span = 0.46 * L
+    half_span = 0.219 * L                    # 503 m arch
+    deck_z = 0.0426 * L * z_exag             # deck 49 m above water
+    arch_top = 0.117 * L * z_exag            # arch crown 134 m
+    w = max(0.0426 * L, 2.2)                 # deck width 49 m, printable floor
+    rib_t = 0.55                             # arch ribbon thickness (1+ wall)
     parts = []
 
     def arch_z(x):
-        return deck_z + arch_h * max(0.0, 1.0 - (x / span) ** 2)
+        return deck_z * 0.5 + (arch_top - deck_z * 0.5) * (1.0 - (x / half_span) ** 2)
 
-    xs = np.linspace(-L / 2, L / 2, 26)
-    for side in (-half_w, half_w):
-        pts = [(float(x), side, arch_z(x)) for x in xs]
-        for a, b in zip(pts, pts[1:]):
-            parts.append(_tube(a, b, r))
-    # cross-braces over the crown
-    for x in np.linspace(-0.3 * L, 0.3 * L, 5):
-        parts.append(_tube((x, -half_w, arch_z(x)), (x, half_w, arch_z(x)), r * 0.5))
-    # deck
-    deck = trimesh.creation.box(extents=[0.95 * L, 2.1 * half_w, 0.16 * deck_z * 6])
+    def rib_depth(x):
+        # the truss is deepest at the springings, slimmest over the crown
+        return max(0.8, 0.055 * L * z_exag * (0.35 + 0.65 * (x / half_span) ** 2))
+
+    # arch ribbons (extruded XZ polygons at each deck edge)
+    xs = np.linspace(-half_span, half_span, 40)
+    top = [(float(x), arch_z(x)) for x in xs]
+    bot = [(float(x), max(arch_z(x) - rib_depth(x), 0.15 * deck_z)) for x in xs[::-1]]
+    ribbon2d = Polygon(top + bot)
+    for side in (-(w - rib_t) / 2.0, (w - rib_t) / 2.0):
+        rib = trimesh.creation.extrude_polygon(ribbon2d, height=rib_t)
+        # extrude is in XY, +Z; stand it up (XY->XZ) and move to the deck edge
+        rib.apply_transform(T.rotation_matrix(math.pi / 2, [1, 0, 0]))
+        rib.apply_translation([0, side + rib_t / 2.0, 0])
+        parts.append(rib)
+
+    # top cross-braces
+    for x in np.linspace(-0.6 * half_span, 0.6 * half_span, 5):
+        b = trimesh.creation.box(extents=[0.8, w, 0.5])
+        b.apply_translation([float(x), 0, arch_z(x) - 0.2])
+        parts.append(b)
+
+    # deck: full length, resting a hair below deck_z
+    deck = trimesh.creation.box(extents=[L, w, max(0.06 * deck_z * 6, 0.9)])
     deck.apply_translation([0, 0, deck_z])
     parts.append(deck)
-    # hangers
-    for x in np.linspace(-0.4 * L, 0.4 * L, 11):
-        for side in (-half_w, half_w):
-            top = arch_z(x)
-            if top > deck_z + r:
-                parts.append(_tube((x, side, deck_z), (x, side, top), r * 0.32))
-    # pylons (two per end)
+
+    # hangers between deck and arch underside
+    for x in np.linspace(-0.85 * half_span, 0.85 * half_span, 13):
+        top_z = arch_z(float(x)) - rib_depth(float(x))
+        if top_z > deck_z + 0.4:
+            for side in (-(w - 0.6) / 2.0, (w - 0.6) / 2.0):
+                h = trimesh.creation.box(extents=[0.45, 0.45, top_z - deck_z])
+                h.apply_translation([float(x), side, (top_z + deck_z) / 2.0])
+                parts.append(h)
+
+    # Piers and pylons extend below z=0 (the water surface the bridge is
+    # placed at) so they anchor into the terrain/water slabs on any shore
+    # profile instead of hovering above a low foreshore.
+    sink = 2.6
+
+    # granite pylons (one block per end, just outside the arch span)
+    pyl_top = 0.0774 * L * z_exag + deck_z * 0.5   # 89 m pylons straddling the deck
     for sx in (-1, 1):
-        for side in (-half_w, half_w):
-            py = trimesh.creation.box(extents=[0.045 * L, 0.55 * half_w, 2.0 * deck_z])
-            py.apply_translation([sx * 0.43 * L, side, deck_z])
-            parts.append(py)
+        p = trimesh.creation.box(extents=[0.035 * L, w * 1.35, pyl_top + sink])
+        p.apply_translation([sx * (half_span + 0.028 * L), 0, (pyl_top - sink) / 2.0])
+        parts.append(p)
 
-    bridge = trimesh.util.concatenate(parts)
-    bridge.apply_translation([0, 0, -bridge.bounds[0][2]])   # rest on z=0
-    return bridge
+    # approach-span piers so the deck ends anchor into the shore
+    for sx in (-1, 1):
+        for fx in (0.33, 0.66, 0.98):
+            x = sx * (half_span + fx * (L / 2.0 - half_span))
+            p = trimesh.creation.box(extents=[0.02 * L, w * 0.85, deck_z + sink])
+            p.apply_translation([float(x), 0, (deck_z - sink) / 2.0])
+            parts.append(p)
+
+    # NOTE: no rest-on-z=0 normalisation - z=0 is the water surface by design;
+    # everything below it is the anchorage.
+    return trimesh.util.concatenate(parts)
 
 
-_GENERATORS = {"opera_house": opera_house, "harbour_bridge": harbour_bridge}
+# --------------------------------------------------------------------------- #
+# Sydney Tower: podium, shaft, turret (bowl + drum + roof) and spire
+# --------------------------------------------------------------------------- #
+def sydney_tower(height_mm):
+    """size_mm is interpreted as total height (the tower is all about height;
+    Overture has no height for its shaft, so the icon is placed procedurally)."""
+    H = height_mm
+    parts = []
+
+    def _cyl(r, z0, z1, sections=24):
+        c = trimesh.creation.cylinder(radius=r, height=z1 - z0, sections=sections)
+        c.apply_translation([0, 0, (z0 + z1) / 2.0])
+        return c
+
+    podium = trimesh.creation.box(extents=[0.22 * H, 0.22 * H, 0.08 * H])
+    podium.apply_translation([0, 0, 0.04 * H])
+    parts.append(podium)
+
+    parts.append(_cyl(max(0.05 * H, 0.7), 0.05 * H, 0.68 * H))     # shaft
+
+    bowl = trimesh.creation.cone(radius=0.15 * H, height=0.14 * H, sections=28)
+    bowl.apply_transform(T.rotation_matrix(math.pi, [1, 0, 0]))     # apex down
+    bowl.apply_translation([0, 0, 0.76 * H])                        # 0.62-0.76 H
+    parts.append(bowl)
+    parts.append(_cyl(0.15 * H, 0.76 * H, 0.84 * H, sections=28))   # drum
+
+    roof = trimesh.creation.cone(radius=0.15 * H, height=0.09 * H, sections=28)
+    roof.apply_translation([0, 0, 0.84 * H])
+    parts.append(roof)
+
+    spire = trimesh.creation.cone(radius=max(0.02 * H, 0.25), height=0.16 * H,
+                                  sections=12)
+    spire.apply_translation([0, 0, 0.86 * H])                       # to ~1.02 H
+    parts.append(spire)
+
+    tower = trimesh.util.concatenate(parts)
+    tower.apply_translation([0, 0, -tower.bounds[0][2]])            # rest on z=0
+    return tower
+
+
+_GENERATORS = {"opera_house": opera_house, "harbour_bridge": harbour_bridge,
+               "sydney_tower": sydney_tower}
 
 
 # --------------------------------------------------------------------------- #

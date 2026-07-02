@@ -94,10 +94,13 @@ def terrain_tile(cfg, z_mm, x0, x1, y0, y1, color):
     """Closed grey slab for the grid region covering model bounds [x0,x1]x[y0,y1]."""
     N = z_mm.shape[0]
     size = cfg.size_mm
-    i0 = max(0, int(np.floor(x0 / size * (N - 1))))
-    i1 = min(N - 1, int(np.ceil(x1 / size * (N - 1))))
-    j0 = max(0, int(np.floor(y0 / size * (N - 1))))
-    j1 = min(N - 1, int(np.ceil(y1 / size * (N - 1))))
+    # Snap near-integer grid positions so tile boundaries that land exactly on
+    # a grid line (grid = k*tiles + 1) share one vertex column -> flush joints.
+    eps = 1e-6
+    i0 = max(0, int(np.floor(x0 / size * (N - 1) + eps)))
+    i1 = min(N - 1, int(np.ceil(x1 / size * (N - 1) - eps)))
+    j0 = max(0, int(np.floor(y0 / size * (N - 1) + eps)))
+    j1 = min(N - 1, int(np.ceil(y1 / size * (N - 1) - eps)))
 
     xs = np.linspace(0, size, N)[i0:i1 + 1]
     ys = np.linspace(0, size, N)[j0:j1 + 1]
@@ -133,6 +136,9 @@ def terrain_tile(cfg, z_mm, x0, x1, y0, y1, color):
         faces.append(loop[btri.reshape(-1, 3)] + nverts)
 
     mesh = trimesh.Trimesh(vertices=verts, faces=np.vstack(faces), process=False)
+    # The bottom plane duplicated the full grid but only its perimeter is
+    # referenced by faces; drop the dead interior verts (huge file-size win).
+    mesh.remove_unreferenced_vertices()
     mesh.visual.face_colors = color
     bounds2d = (xs[0], ys[0], xs[-1], ys[-1])
     return mesh, bounds2d
@@ -153,7 +159,7 @@ def _edge(k, nx, ny, side):
 # --------------------------------------------------------------------------- #
 # Buildings
 # --------------------------------------------------------------------------- #
-def buildings_tile(cfg, sampler: TerrainSampler, polys, color):
+def buildings_tile(cfg, sampler: TerrainSampler, polys, color, tilebox=None):
     bcfg = cfg["features"]["buildings"]
     default_h = float(bcfg["default_height_m"])
     min_foot = float(bcfg["min_footprint_mm"])
@@ -162,25 +168,42 @@ def buildings_tile(cfg, sampler: TerrainSampler, polys, color):
     hscale = float(cfg["model"]["building_height_scale"])
     vscale = cfg.scale * hscale
 
-    pieces = []
+    max_aspect = float(bcfg.get("max_aspect", 12.0))
+
+    pieces, capped = [], 0
     for poly, height_m in polys:
         # Thicken sliver footprints so they survive a 0.4 mm nozzle.
         minx, miny, maxx, maxy = poly.bounds
         short = min(maxx - minx, maxy - miny)
         if short < min_foot:
             poly = poly.buffer((min_foot - short) / 2.0, join_style=2)
+            if tilebox is not None:  # don't let the buffer poke past the seam
+                poly = poly.intersection(tilebox)
             if poly.is_empty:
                 continue
             if poly.geom_type == "MultiPolygon":
                 poly = max(poly.geoms, key=lambda g: g.area)
-        cx, cy = poly.centroid.x, poly.centroid.y
-        ground = float(sampler(cx, cy)[0])
+            if poly.geom_type != "Polygon":
+                continue
+            short = min_foot
+        # Ground on the *lowest* terrain under the footprint and rise above the
+        # *highest*, so cliff-side buildings neither float nor drown.
+        ring = np.asarray(poly.exterior.coords[:-1], dtype=np.float64)
+        gz = sampler(ring[:, 0], ring[:, 1])
+        g_lo, g_hi = float(gz.min()), float(gz.max())
         # True scaled height with a printable floor (matches map2model's
         # minBuildingHeightMM), so the city reads as texture rather than spikes.
         h_mm = max((height_m if height_m else default_h) * vscale, min_h)
-        piece = _prism(poly, z_bottom=ground - embed, z_top=ground + h_mm)
+        # Needle guard: a tall tower on a sliver footprint snaps off the print.
+        if h_mm > max_aspect * short:
+            h_mm = max_aspect * short
+            capped += 1
+        piece = _prism(poly, z_bottom=g_lo - embed, z_top=g_hi + h_mm)
         if piece:
             pieces.append(piece)
+    if capped:
+        print(f"Buildings : {capped} needle-thin tower(s) height-capped "
+              f"(aspect > {max_aspect:.0f})")
     return _combine(pieces, color)
 
 
@@ -302,7 +325,8 @@ def roads_to_polygons(cfg, roads):
         if w_mm < min_feat:
             dropped += 1
             continue
-        poly = line.buffer(w_mm / 2.0, cap_style=1, join_style=1)
+        line = line.simplify(0.04, preserve_topology=True)
+        poly = line.buffer(w_mm / 2.0, cap_style=1, join_style=1, quad_segs=2)
         for p in (poly.geoms if poly.geom_type == "MultiPolygon" else [poly]):
             if not p.is_empty and p.area > 0:
                 out.append(p)

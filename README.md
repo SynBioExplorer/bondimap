@@ -33,17 +33,18 @@ conda activate bondimap
    ```bash
    python run.py config.json
    ```
-3. Output: `output/bondi_r0c0.3mf … r1c1.3mf` (one per tile).
+3. Output: `output/sydney_r0c0.3mf … r1c1.3mf` (one per tile) plus
+   `output/sydney_tiles.json` (per-tile global offsets).
 
 A tiny, fast smoke-test config is included: `python run.py test_config.json`.
 
 ### Interactive 3D viewer (HTML)
 
 ```bash
-python make_viewer.py output/bondi_r0c0.3mf config.json
+python make_viewer.py output/sydney_r0c0.3mf config.json
 ```
 
-Writes a self-contained `output/bondi_r0c0.html` — double-click to orbit the
+Writes a self-contained `output/sydney_r0c0.html` — double-click to orbit the
 model in any browser (Three.js loads from a CDN; the geometry is embedded as a
 base64 GLB, so no server or local-file fetch is needed). The terrain is
 decimated to keep the file reasonable; colours follow `config.json`.
@@ -51,7 +52,7 @@ decimated to keep the file reasonable; colours follow `config.json`.
 ### Placing landmarks interactively
 
 ```bash
-python make_placer.py            # writes output/placer.html
+python make_placer.py output/sydney_r0c0.3mf config.json   # writes output/placer.html
 ```
 
 Open it, **click a landmark** to select, switch **Move / Rotate / Scale** (W/E/R),
@@ -62,45 +63,65 @@ viewer's map GLB, so it builds in seconds.)
 
 ### Landmarks
 
-The `landmarks` block places real models (or procedural fallbacks) at their
-coordinates, scaled so the longest horizontal extent = `size_mm` (oversized so
-they read on the map — at true scale the Opera House is only ~7 mm). Each item:
+The `landmarks` block places real models (or procedural icons) at their
+coordinates and is **enabled by default**. Each item:
 
 - `"type": "file"` — load an STL/3MF (`up` = which model axis points up; the
-  loader re-orients to Z-up and aligns the long axis to +X).
-- `"type": "opera_house"` / `"harbour_bridge"` — built-in procedural icons.
+  loader re-orients to Z-up, aligns the long axis to +X and scales so the
+  longest horizontal extent = `size_mm`).
+- `"type": "opera_house"` / `"harbour_bridge"` / `"sydney_tower"` — built-in
+  procedural icons (`size_mm` = length for the first two, total height for the
+  tower).
 - Position with `lat`/`lon` (+ `rotation_deg`), or span a bridge between
   `end_a`/`end_b` `[lat, lon]` (auto-oriented along the bearing).
 
-Defaults: the **bridge** uses the supplied assembled `habourbridge.stl`; the
-**Opera House** uses the built-in procedural sails (the supplied
-`operahouse.stl` was a giant-podium / tiny-sails model that read as a featureless
-block at map scale, so the procedural icon is clearer — swap back via
-`{"type": "file", "file": "operahouse.stl", ...}` if preferred). Both sit on the
-terrain / water and export as a `landmarks` object you can colour or
-filament-assign independently. (The original `harbourbridge.3mf` was a flat
-print-kit layout of 11 unassembled parts, hence the re-uploaded STL.)
+Defaults: the **bridge** is the procedural true-proportioned through-arch
+(1149 m long / 49 m deck / 134 m arch scaled honestly, vertical ×1.6 to match
+the building height scale). The supplied `habourbridge.stl` is a toy-proportion
+model (~L/3 wide — 400+ m equivalent) that blankets the foreshore at any
+spanning length; swap back via `{"type": "file", "file": "habourbridge.stl", ...}`
+if you prefer it. The **Opera House** uses the procedural sails (the supplied
+`operahouse.stl` read as a featureless block at map scale). **Sydney Tower** is
+procedural because Overture carries no height for its shaft. Landmarks that
+straddle a tile seam (the bridge does) are sliced at the seam, each tile
+getting its half. All export as a `landmarks` object you can colour or
+filament-assign independently.
 
 ## What it produces
 
 - **Size**: `model.size_mm` across (default 500 mm), split into
   `tiling.rows × tiling.cols` tiles (default 2×2 → four 250 mm tiles that fit the
   256 mm plate). The black **frame** is added only on the outer edges of the
-  assembled piece; interior tile edges are flush butt joints.
-- **Six objects per tile**: `terrain` (grey relief base, ≥ `base_thickness_mm`
-  thick), `water` (flat sea), `trees` (parks/forest/grass), `buildings`
-  (extruded), `streets`, `frame`.
-- Elevation is exaggerated `vertical_exaggeration`× (default 3) and Gaussian-
-  smoothed; building heights use `building_height_scale`×.
+  assembled piece; interior tile edges are flush butt joints. Each tile's `.3mf`
+  is exported at its **own origin** so it lands on the slicer plate directly;
+  `output/<name>_tiles.json` records each tile's global offset (the placer
+  reads it automatically).
+- **Seven objects per tile**: `terrain` (relief base, ≥ `base_thickness_mm`
+  thick), `water` (flat sea with optional waves), `trees` (parks/forest/grass),
+  `buildings` (extruded), `streets`, `frame`, `landmarks`.
+- Elevation is exaggerated `vertical_exaggeration`× and lightly smoothed;
+  building heights use `building_height_scale`×.
+- **Building heights**: real heights (or 3.2 m × floors) where Overture has
+  them (~34% here); the rest get a deterministic estimate from subtype +
+  footprint area with a stable per-building jitter, so suburbs read as varied
+  rooflines instead of one uniform slab. Buildings sit on the lowest terrain
+  under their footprint and rise above the highest (no floaters on cliff
+  edges), and needle towers are height-capped at `buildings.max_aspect` ×
+  footprint width so nothing snaps off the print.
 
 ## Printing workflow (Bambu Studio / OrcaSlicer)
 
 1. Import all tile `.3mf` files (drag in one at a time; each tile prints
-   separately on the 256 mm plate).
-2. Each tile shows 6 objects with the colours from `config.json`. Assign an AMS
-   filament slot to each colour (Objects/Filament panel). The geometry already
-   carries the colours, so this is a one-click-per-object mapping.
-3. Slice and print each tile. Suggested: 0.2 mm layers, 0.4 mm nozzle.
+   separately on the 256 mm plate and now imports centred on it).
+2. Each tile shows up to 7 objects with the colours from `config.json`. Assign
+   an AMS filament slot to each colour (Objects/Filament panel). The geometry
+   already carries the colours, so this is a one-click-per-object mapping.
+3. Slice and print each tile with the 0.4 mm nozzle. Use **0.12 mm layers (or
+   adaptive)** rather than 0.2 mm — suburban building heights differ by
+   fractions of a millimetre and coarse layers quantise that variety away.
+   Paint a spot of tree support on the Harbour Bridge arch crown (the last
+   ~4 mm of the arch is shallower than 45°); everything else prints
+   support-free.
 4. **Assemble**: butt the four tiles together. For wall mounting, glue the
    assembled piece to a 500 mm backing board (plywood/3 mm acrylic) and hang the
    board with a French cleat — cleanest for a tiled art piece and spreads the
@@ -109,19 +130,19 @@ print-kit layout of 11 unassembled parts, hence the re-uploaded STL.)
 ## Tuning detail
 
 The single biggest lever is **`area.span_m` vs `model.size_mm`** — that ratio is
-the scale. Default 8000 m over 500 mm ≈ 1 mm per 16 m of ground.
+the scale. The default bbox spans ~12.8 km over 500 mm ≈ 1 mm per 25.6 m.
 
 - **More building detail** → smaller `span_m` (e.g. 5000) or larger `size_mm`.
-- **Keep more streets** → lower `features.min_feature_mm` toward 0.4 (true
-  nozzle width; thin roads get fragile), or raise per-class widths in
-  `features.roads.class_width_m`. By default, streets whose scaled width is
-  below `min_feature_mm` (≈ residential roads at 8 km) are dropped — this is the
-  "buildings only, drop tiny streets" choice.
-- **Finer terrain relief** → `elevation.zoom` 14 (≈ 4 m/px here). 13 is plenty
-  for a city; Sydney is not mountainous and buildings carry the visual detail.
-- **Smoother / rougher terrain** → `model.terrain_smoothing_sigma_px`.
-- **Heavier/lighter mesh** → `model.terrain_grid_per_side` (1500 default; raise
-  for crisper coastlines, lower for smaller files).
+- **Streets**: `min_feature_mm` is at 0.42 (≈ one nozzle line) and
+  residential/unclassified roads are widened to an 11 m reserve so the whole
+  suburban street grid survives; only service lanes and footpaths are dropped.
+- **Finer terrain relief** → `elevation.zoom` 14 (≈ 4 m/px here, which already
+  saturates print resolution at this scale).
+- **Smoother / rougher terrain** → `model.terrain_smoothing_sigma_px` (0.7:
+  keeps the Bondi–Vaucluse sea cliffs crisp; raise if noisy).
+- **Heavier/lighter mesh** → `model.terrain_grid_per_side` (2401 default =
+  0.21 mm/cell, the print-resolution limit; use `rows × k + 1` so tile seams
+  fall exactly on a shared grid column).
 
 ## Notes
 
@@ -145,8 +166,9 @@ run.py               # python run.py config.json
 bondimap/
   config.py          # coords -> UTM, bbox, mm-per-metre scale
   elevation.py       # terrarium tiles -> smoothed height field
-  overture.py        # DuckDB -> buildings/roads/water/green (model mm)
+  overture.py        # DuckDB -> buildings/roads/water/green (model mm) + height estimation
   mesh.py            # terrain solid, building extrusions, draped slabs, frame
+  landmarks.py       # procedural icons (opera house, harbour bridge, sydney tower) + STL loader
   export.py          # multi-object coloured .3mf writer
-  build.py           # orchestration + tiling
+  build.py           # orchestration + tiling + landmark seam-slicing
 ```

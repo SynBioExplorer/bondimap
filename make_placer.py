@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Interactive landmark placement tool.
 
-    python make_placer.py [output/bondi_r0c0.3mf] [config.json]
+    python make_placer.py [output/sydney_r0c0.3mf] [config.json]
 
 Writes output/placer.html: the map plus the landmark models with translate /
 rotate / scale gizmos and a live panel that prints each landmark's
@@ -57,9 +57,19 @@ def _model_xy(cfg, lon, lat):
 
 
 def main():
-    src = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("output/bondi_r0c0.3mf")
+    src = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("output/sydney_r0c0.3mf")
     cfg_path = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("config.json")
     cfg = config.load(cfg_path)
+
+    # Tiles are exported shifted to their own origin; the manifest written by
+    # the build restores this tile's global offset for lat/lon round-trips.
+    tile_ox = tile_oy = 0.0
+    man = src.parent / f"{src.stem.rsplit('_r', 1)[0]}_tiles.json"
+    if man.exists():
+        entry = json.loads(man.read_text()).get(src.name)
+        if entry:
+            tile_ox, tile_oy = float(entry["x0_mm"]), float(entry["y0_mm"])
+            print(f"tile offset from manifest: ({tile_ox:.0f}, {tile_oy:.0f}) mm")
 
     # Reuse the already-decimated map GLB embedded in the viewer HTML (fast, no
     # 67 MB 3MF reload); fall back to building it from the 3MF if absent.
@@ -100,9 +110,10 @@ def main():
         "__MAP__": map_b64, "__OPERA__": opera_b64, "__BRIDGE__": bridge_b64,
         "__PROJ__": cfg.utm_crs.to_proj4(),
         "__OX__": repr(oxm), "__OY__": repr(oym), "__SCALE__": repr(cfg.scale),
+        "__TX__": repr(tile_ox), "__TY__": repr(tile_oy),
         "__OPERA_BASE__": repr(OPERA_BASE), "__BRIDGE_BASE__": repr(BRIDGE_BASE),
-        "__O_INIT__": json.dumps({"x": ox, "y": oy, "rot": o_rot}),
-        "__B_INIT__": json.dumps({"x": b_x, "y": b_y, "rot": b_rot}),
+        "__O_INIT__": json.dumps({"x": ox - tile_ox, "y": oy - tile_oy, "rot": o_rot}),
+        "__B_INIT__": json.dumps({"x": b_x - tile_ox, "y": b_y - tile_oy, "rot": b_rot}),
     }
     html = _TEMPLATE
     for k, v in subs.items():
@@ -157,10 +168,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-const PROJ="__PROJ__", OX=__OX__, OY=__OY__, SCALE=__SCALE__;
+const PROJ="__PROJ__", OX=__OX__, OY=__OY__, SCALE=__SCALE__, TX=__TX__, TY=__TY__;
 const OPERA_BASE=__OPERA_BASE__, BRIDGE_BASE=__BRIDGE_BASE__;
 const O_INIT=__O_INIT__, B_INIT=__B_INIT__;
-const toLL = (x,y) => { const [lon,lat]=proj4(PROJ,"EPSG:4326",[OX + x/SCALE, OY + y/SCALE]); return {lon,lat}; };
+const toLL = (x,y) => { const [lon,lat]=proj4(PROJ,"EPSG:4326",[OX + (x+TX)/SCALE, OY + (y+TY)/SCALE]); return {lon,lat}; };
 
 const renderer=new THREE.WebGLRenderer({canvas:c,antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2)); renderer.setSize(innerWidth,innerHeight);

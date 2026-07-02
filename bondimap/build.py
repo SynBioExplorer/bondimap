@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
 import numpy as np
+import trimesh
 from shapely import STRtree
-from shapely.geometry import Point, box
+from shapely.geometry import box
 
 from . import config, elevation, landmarks, mesh, overture
 from .export import write_3mf
@@ -74,10 +76,40 @@ def _clip(tree, geoms, attrs, tilebox):
     return out_g, out_a
 
 
+def _clip_landmarks(lmesh, x0, x1, y0, y1, color):
+    """Portion of the landmarks mesh inside a tile box.
+
+    Landmarks can straddle tile seams (the Harbour Bridge crosses one), so each
+    tile gets its slice rather than the whole mesh landing on one plate with a
+    mid-air overhang past the tile edge.
+    """
+    if lmesh is None:
+        return None
+    lo, hi = lmesh.bounds
+    if lo[0] >= x1 or hi[0] <= x0 or lo[1] >= y1 or hi[1] <= y0:
+        return None
+    piece = lmesh.copy()  # tiles must not share (translation mutates in place)
+    if lo[0] < x0 or hi[0] > x1 or lo[1] < y0 or hi[1] > y1:
+        for normal, origin in [([1, 0, 0], [x0, 0, 0]), ([-1, 0, 0], [x1, 0, 0]),
+                               ([0, 1, 0], [0, y0, 0]), ([0, -1, 0], [0, y1, 0])]:
+            if piece is None or len(piece.faces) == 0:
+                return None
+            try:
+                piece = trimesh.intersections.slice_mesh_plane(
+                    piece, plane_normal=normal, plane_origin=origin, cap=True)
+            except Exception:
+                piece = trimesh.intersections.slice_mesh_plane(
+                    piece, plane_normal=normal, plane_origin=origin, cap=False)
+    if piece is None or len(piece.faces) == 0:
+        return None
+    piece.visual.face_colors = color
+    return piece
+
+
 def run(config_path):
     t0 = time.time()
     cfg = config.load(config_path)
-    colors = {c: _rgba(cfg["colors"][c]) for c in CATEGORIES}
+    colors = {c: _rgba(cfg["colors"].get(c, "#CCCCCC")) for c in CATEGORIES}
 
     # --- terrain ---
     z_mm = elevation.build_terrain(cfg)
@@ -94,7 +126,6 @@ def run(config_path):
     sampler = elevation.TerrainSampler(cfg, z_mm)
     road_polys = mesh.roads_to_polygons(cfg, roads)
     landmark_mesh = landmarks.build_landmarks(cfg, sampler, colors["landmarks"])
-    landmark_pt = Point(*landmark_mesh.centroid[:2]) if landmark_mesh is not None else None
 
     b_geoms = [g for g, _ in buildings]
     b_h = [h for _, h in buildings]
@@ -113,6 +144,7 @@ def run(config_path):
     print(f"\nTiling    : {rows}x{cols} -> {rows*cols} files, "
           f"{size/cols:.0f} x {size/rows:.0f} mm each\n")
 
+    manifest = {}
     for r in range(rows):
         for c in range(cols):
             x0, x1 = c * size / cols, (c + 1) * size / cols
@@ -143,13 +175,13 @@ def run(config_path):
                 "water": mesh.water_tile(cfg, sampler, wpolys, colors["water"]),
                 "trees": mesh.trees_tile(cfg, sampler, gpolys, colors["trees"]),
                 "buildings": mesh.buildings_tile(
-                    cfg, sampler, list(zip(bpolys, bheights)), colors["buildings"]),
+                    cfg, sampler, list(zip(bpolys, bheights)), colors["buildings"],
+                    tilebox=tilebox),
                 "streets": mesh.streets_tile(cfg, sampler, spolys, colors["streets"]),
                 "frame": mesh.frame_tile(cfg, r, c, x0, x1, y0, y1, colors["frame"]),
-                "landmarks": (landmark_mesh if landmark_pt is not None
-                              and tilebox.contains(landmark_pt) else None),
+                "landmarks": _clip_landmarks(landmark_mesh, x0, x1, y0, y1,
+                                             colors["landmarks"]),
             }
-            write_3mf(out_dir / f"{name}_{label}.3mf", meshes, cfg["colors"])
 
             if cfg["output"].get("preview", True):
                 from .preview import save_preview
@@ -157,4 +189,18 @@ def run(config_path):
                              cfg["colors"], wpolys, gpolys, spolys, bpolys,
                              z_mm=z_mm, size=size)
 
+            # Shift the tile to its own origin so every 3MF lands on the plate
+            # in the slicer (a tile at global x 250-500 mm imports off-plate).
+            for m in meshes.values():
+                if m is not None:
+                    m.apply_translation([-x0, -y0, 0.0])
+            manifest[f"{name}_{label}.3mf"] = {
+                "row": r, "col": c, "x0_mm": x0, "y0_mm": y0,
+                "width_mm": x1 - x0, "height_mm": y1 - y0,
+            }
+            write_3mf(out_dir / f"{name}_{label}.3mf", meshes, cfg["colors"])
+
+    man_path = out_dir / f"{name}_tiles.json"
+    man_path.parent.mkdir(parents=True, exist_ok=True)
+    man_path.write_text(json.dumps(manifest, indent=2))
     print(f"\nDone in {time.time() - t0:.0f}s -> {out_dir}")

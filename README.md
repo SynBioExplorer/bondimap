@@ -73,16 +73,24 @@ coordinates and is **enabled by default**. Each item:
   procedural icons (`size_mm` = length for the first two, total height for the
   tower).
 - Position with `lat`/`lon` (+ `rotation_deg`), or span a bridge between
-  `end_a`/`end_b` `[lat, lon]` (auto-oriented along the bearing).
+  `end_a`/`end_b` `[lat, lon]` (auto-oriented along the bearing). Spans
+  **snap to the shoreline** by default: the water gap is measured along the
+  line in the actual water polygons and the bridge is re-centred and re-sized
+  so its pylons land just past the waterline (`"snap_to_shore": false` to
+  disable). Point landmarks with `"clear_buildings": true` remove the data
+  footprints beneath them (the Opera House does this - its Overture extrusion
+  would clash with the shells).
 
 Defaults: the **bridge** is the procedural true-proportioned through-arch
 (1149 m long / 49 m deck / 134 m arch scaled honestly, vertical ×1.6 to match
 the building height scale). The supplied `habourbridge.stl` is a toy-proportion
 model (~L/3 wide — 400+ m equivalent) that blankets the foreshore at any
 spanning length; swap back via `{"type": "file", "file": "habourbridge.stl", ...}`
-if you prefer it. The **Opera House** uses the procedural sails (the supplied
-`operahouse.stl` read as a featureless block at map scale). **Sydney Tower** is
-procedural because Overture carries no height for its shaft. Landmarks that
+if you prefer it. The **Opera House** is procedural: ridged spherical-section
+shells (intersecting-spheres geometry, like Utzon's) in two nested rows over a
+stepped podium - the supplied `operahouse.stl` read as a featureless block at
+map scale. **Sydney Tower** is procedural because Overture carries no height
+for its shaft. Landmarks that
 straddle a tile seam (the bridge does) are sliced at the seam, each tile
 getting its half. All export as a `landmarks` object you can colour or
 filament-assign independently.

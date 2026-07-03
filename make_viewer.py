@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build a self-contained interactive 3D HTML viewer from a generated .3mf.
 
-    python make_viewer.py [output/sydney_r0c0.3mf] [config.json]
+    python make_viewer.py [output/sydney_r0c0.3mf] [config.json]     # one tile
+    python make_viewer.py output/sydney_tiles.json [config.json]     # all tiles
 
 Loads the meshes, decimates the (smooth) terrain so the file stays reasonable,
 exports a binary GLB, and embeds it as base64 in a single HTML file with a
@@ -9,6 +10,9 @@ Three.js orbit viewer. Colours are assigned per object name in the browser, so
 the viewer always matches the `colors` block in config.json. Self-contained:
 double-click the .html (Three.js loads from a CDN; the model is embedded, so no
 local-file fetch is needed).
+
+Passing the `<name>_tiles.json` manifest re-assembles every tile at its global
+offset into one full-model viewer (`<name>_full.html`).
 """
 
 import base64
@@ -19,6 +23,8 @@ from pathlib import Path
 import trimesh
 
 TERRAIN_TARGET_FACES = 300_000
+# Face budgets for the assembled multi-tile viewer (14M+ input triangles).
+FULL_TARGETS = {"terrain": 550_000, "buildings": 900_000, "water": 250_000}
 # Flat ground-cover layers that are invisible in the default white-on-white
 # scheme; omitted from the viewer to shrink the file. They remain in the .3mf.
 SKIP_LAYERS = {"streets", "trees"}
@@ -30,16 +36,11 @@ def _decimate(mesh, target):
     try:
         return mesh.simplify_quadric_decimation(face_count=target)
     except Exception as exc:
-        print(f"  (decimation unavailable: {exc}; keeping full terrain)")
+        print(f"  (decimation unavailable: {exc}; keeping full mesh)")
         return mesh
 
 
-def main():
-    src = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("output/sydney_r0c0.3mf")
-    cfg_path = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("config.json")
-    colors = {k: v for k, v in json.loads(cfg_path.read_text())["colors"].items()
-              if not k.startswith("_")}
-
+def _load_single(src):
     print(f"Loading {src} ...")
     scene = trimesh.load(src, process=False)
     geoms = {}
@@ -53,15 +54,64 @@ def main():
             m = _decimate(m, TERRAIN_TARGET_FACES)
             print(f"  terrain {n0:,} -> {len(m.faces):,} faces")
         geoms[name] = m
+    return geoms
+
+
+def _load_tiles(man_path):
+    """Re-assemble all tiles from a build manifest at their global offsets."""
+    man = json.loads(man_path.read_text())
+    parts = {}
+    for fname, off in man.items():
+        p = man_path.parent / fname
+        print(f"Loading {p} (offset {off['x0_mm']:.0f}, {off['y0_mm']:.0f}) ...")
+        scene = trimesh.load(p, process=False)
+        for name, m in scene.geometry.items():
+            key = name.lower()
+            if any(s in key for s in SKIP_LAYERS):
+                continue
+            m.apply_translation([off["x0_mm"], off["y0_mm"], 0.0])
+            parts.setdefault(key, []).append(m)
+
+    geoms = {}
+    for key, ms in parts.items():
+        m = trimesh.util.concatenate(ms) if len(ms) > 1 else ms[0]
+        if key == "terrain":
+            # Weld the duplicated seam columns so decimation can't crack the
+            # joints between tiles.
+            m.merge_vertices()
+        target = FULL_TARGETS.get(key)
+        n0 = len(m.faces)
+        if target and n0 > target:
+            m = _decimate(m, target)
+            print(f"  {key}: {n0:,} -> {len(m.faces):,} faces")
+        else:
+            print(f"  {key}: {n0:,} faces")
+        geoms[key] = m
+    return geoms
+
+
+def main():
+    src = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("output/sydney_r0c0.3mf")
+    cfg_path = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("config.json")
+    colors = {k: v for k, v in json.loads(cfg_path.read_text())["colors"].items()
+              if not k.startswith("_")}
+
+    if src.suffix == ".json":   # tiles manifest -> assembled full-model viewer
+        geoms = _load_tiles(src)
+        out = src.parent / (src.stem.replace("_tiles", "") + "_full.html")
+        title = out.stem
+    else:
+        geoms = _load_single(src)
+        out = src.with_suffix(".html")
+        title = src.stem
 
     glb = trimesh.Scene(geoms).export(file_type="glb")
     print(f"GLB: {len(glb)/1e6:.1f} MB")
 
     html = _TEMPLATE
-    html = html.replace("__TITLE__", src.stem)
+    html = html.replace("__TITLE__", title)
     html = html.replace("__COLORS__", json.dumps(colors))
     html = html.replace("__GLB_B64__", base64.b64encode(glb).decode())
-    out = src.with_suffix(".html")
     out.write_text(html)
     print(f"wrote {out}  ({len(html)/1e6:.1f} MB)")
 
@@ -114,6 +164,7 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.autoRotate = true;
 controls.autoRotateSpeed = 0.6;
+window.viewer = { scene, camera, controls };   // scripted camera control
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 0.55));
 const key = new THREE.DirectionalLight(0xffffff, 2.4);

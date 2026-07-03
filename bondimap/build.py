@@ -125,7 +125,21 @@ def run(config_path):
                          float(cfg["model"]["base_thickness_mm"]))
     sampler = elevation.TerrainSampler(cfg, z_mm)
     road_polys = mesh.roads_to_polygons(cfg, roads)
-    landmark_mesh = landmarks.build_landmarks(cfg, sampler, colors["landmarks"])
+
+    # Landmarks with opt-in clearing replace the (clashing) data footprints.
+    zones = landmarks.clear_zones(cfg)
+    if zones:
+        n0 = len(buildings)
+        buildings = [
+            (g, h) for g, h in buildings
+            if not any((g.centroid.x - zx) ** 2 + (g.centroid.y - zy) ** 2 < zr ** 2
+                       for zx, zy, zr in zones)
+        ]
+        print(f"Landmark  : cleared {n0 - len(buildings)} building footprint(s) "
+              f"under {len(zones)} landmark zone(s)")
+
+    landmark_mesh = landmarks.build_landmarks(cfg, sampler, colors["landmarks"],
+                                              water_polys=water)
 
     b_geoms = [g for g, _ in buildings]
     b_h = [h for _, h in buildings]

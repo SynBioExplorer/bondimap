@@ -32,46 +32,100 @@ def _tube(p0, p1, r):
 
 
 # --------------------------------------------------------------------------- #
-# Opera House: a podium under clusters of curved "sail" shells
+# Opera House: ridged spherical-section shells on a podium
 # --------------------------------------------------------------------------- #
-def _sail(height, radius):
-    """A curved shell: the front half of a tall cone (flat back at y=0, curved
-    bulge toward +y, pointed top). Reads as a billowing Opera House sail; rows
-    of them overlap into the iconic shells."""
-    c = trimesh.creation.cone(radius=radius, height=height, sections=28)
-    c = trimesh.intersections.slice_mesh_plane(
-        c, plane_normal=[0, 1, 0], plane_origin=[0, 0, 0], cap=True)
-    c.apply_scale([0.78, 1.0, 1.0])   # narrow it a touch -> less conical, more sail
-    return c
+def _vesica(e=0.74, n_y=25, n_a=36):
+    """Watertight intersection-of-two-spheres solid (unit R), built directly.
+
+    Spheres centred (0, -e, 0) and (0, +e, 0): the surfaces meet in a sharp
+    circle in the xz-plane - exactly the crested ridge of an Opera House
+    shell (Utzon's spherical scheme), with billowing flanks either side.
+    """
+    ys, rings = [], []
+    ymax = 1.0 - e
+    for t in np.linspace(-1.0, 1.0, 2 * n_y + 1):
+        y = t * ymax
+        r = math.sqrt(max(1.0 - (abs(y) + e) ** 2, 0.0))
+        ys.append(y)
+        rings.append(r)
+    ang = np.linspace(0, 2 * math.pi, n_a, endpoint=False)
+    ca, sa = np.cos(ang), np.sin(ang)
+
+    verts = [np.array([0.0, ys[0], 0.0])]
+    for y, r in zip(ys[1:-1], rings[1:-1]):
+        verts.extend(np.column_stack([r * ca, np.full(n_a, y), r * sa]))
+    verts.append(np.array([0.0, ys[-1], 0.0]))
+    verts = np.vstack(verts)
+
+    faces = []
+    for k in range(n_a):                      # south fan
+        faces.append([0, 1 + k, 1 + (k + 1) % n_a])
+    n_rings = len(ys) - 2
+    for i in range(n_rings - 1):              # ring bands
+        a0 = 1 + i * n_a
+        b0 = a0 + n_a
+        for k in range(n_a):
+            k1 = (k + 1) % n_a
+            faces.append([a0 + k, b0 + k, b0 + k1])
+            faces.append([a0 + k, b0 + k1, a0 + k1])
+    top = len(verts) - 1                      # north fan
+    a0 = 1 + (n_rings - 1) * n_a
+    for k in range(n_a):
+        faces.append([top, a0 + (k + 1) % n_a, a0 + k])
+    return trimesh.Trimesh(vertices=verts, faces=np.array(faces), process=True)
+
+
+def _shell(length, height, width, lean_deg=27.0, mouth_tilt_deg=30.0, flip=False):
+    """One shell: vesica solid scaled to size, crest leaning toward +x, cut
+    with a flat leaning mouth face at +x and a flat base at z=0."""
+    e = 0.74
+    m = _vesica(e)
+    rho = math.sqrt(1.0 - e ** 2)             # crease-circle radius of _vesica
+    m.apply_scale([length / (2 * rho), width / (2 * (1 - e)), height / rho])
+    m.apply_transform(T.rotation_matrix(math.radians(-lean_deg), [0, 1, 0]))
+
+    a = math.radians(mouth_tilt_deg)
+    xf = 0.11 * length                        # mouth plane offset from centre
+    m = trimesh.intersections.slice_mesh_plane(
+        m, plane_normal=[-math.cos(a), 0.0, math.sin(a)],
+        plane_origin=[xf, 0.0, 0.0], cap=True)
+    m = trimesh.intersections.slice_mesh_plane(
+        m, plane_normal=[0.0, 0.0, 1.0], plane_origin=[0.0, 0.0, 0.0], cap=True)
+    if flip:
+        m.apply_transform(T.rotation_matrix(math.pi, [0, 0, 1]))
+    return m
 
 
 def opera_house(size_mm):
-    s = size_mm                       # building length (x)
+    """Nested ridged shells in two rows over a stepped podium; long axis +X,
+    shell mouths opening toward +x (the harbour end of Bennelong Point)."""
+    s = size_mm
     parts = []
 
-    podium = trimesh.creation.box(extents=[0.95 * s, 0.50 * s, 0.08 * s])
-    podium.apply_translation([0, 0, 0.04 * s])
-    parts.append(podium)
+    podium = trimesh.creation.box(extents=[1.00 * s, 0.52 * s, 0.030 * s])
+    podium.apply_translation([0, 0, 0.015 * s])
+    step = trimesh.creation.box(extents=[0.90 * s, 0.44 * s, 0.030 * s])
+    step.apply_translation([-0.02 * s, 0, 0.045 * s])
+    parts += [podium, step]
+    top = 0.06 * s
 
-    top = 0.08 * s
-    # Curved shells with their flat backs at y=0 bulging toward +y, set in a row
-    # along x and overlapping. Each cluster rises then falls (like the real
-    # vaults); a slight backward lean tips the points over the shells behind.
-    clusters = [(-0.34 * s, [0.30, 0.46, 0.38, 0.24]),   # main vault
-                (0.04 * s, [0.26, 0.40, 0.32, 0.20])]     # second vault
-    for cx, heights in clusters:
-        x = cx
-        for h in heights:
-            sail = _sail(h * s, 0.20 * s)
-            sail.apply_transform(T.rotation_matrix(math.radians(-8), [1, 0, 0]))  # lean back
-            sail.apply_translation([x, -0.04 * s, top])
-            parts.append(sail)
-            x += 0.13 * s
-    # small restaurant shell set apart
-    sm = _sail(0.16 * s, 0.15 * s)
-    sm.apply_transform(T.rotation_matrix(math.radians(-8), [1, 0, 0]))
-    sm.apply_translation([0.44 * s, -0.10 * s, top])
-    parts.append(sm)
+    def put(shell, x, y):
+        shell.apply_translation([x, y, top])
+        parts.append(shell)
+
+    # Concert-hall row (bigger) and opera-theatre row, mouths cresting toward
+    # +x, each row closed by a small counter-facing shell.
+    for y, f in ((+0.115 * s, 1.00), (-0.135 * s, 0.80)):
+        h1, h2, h3 = 0.150 * s * f, 0.235 * s * f, 0.330 * s * f
+        put(_shell(1.05 * h1, h1, 0.68 * h1), -0.295 * s, y)
+        put(_shell(1.05 * h2, h2, 0.68 * h2), -0.150 * s, y)
+        put(_shell(1.10 * h3, h3, 0.64 * h3), +0.050 * s, y)
+        h4 = 0.15 * s * f
+        put(_shell(1.0 * h4, h4, 0.75 * h4, flip=True), +0.215 * s, y)
+
+    # Bennelong restaurant: one small shell off the south-west corner.
+    hr = 0.10 * s
+    put(_shell(1.05 * hr, hr, 0.75 * hr), -0.42 * s, -0.16 * s)
 
     house = trimesh.util.concatenate(parts)
     house.apply_translation([0, 0, -house.bounds[0][2]])   # rest on z=0
@@ -234,7 +288,82 @@ def _model_xy(cfg, lon, lat):
     return float(mx), float(my)
 
 
-def build_landmarks(cfg, sampler, color):
+def _fit_span_to_shore(ax, ay, bx, by, water_polys, search_mm=4.0):
+    """Fit a crossing as the narrowest passage between the two shores.
+
+    The endpoints only say *which* shore each abutment is near; the crossing
+    itself is measured from the data: take the water boundary within
+    search_mm of each endpoint (the two local shore arcs) and find the
+    shortest line between them. That is where and how a bridge crosses -
+    perpendicular over the narrows - immune to endpoints that sit a few
+    dozen metres off in the water. Returns (centre_x, centre_y, gap_mm,
+    bearing_rad) or None.
+    """
+    import shapely
+    from shapely.geometry import Point
+    from shapely.ops import unary_union
+
+    d = math.hypot(bx - ax, by - ay)
+    if d <= 0 or not water_polys:
+        return None
+    ux, uy = (bx - ax) / d, (by - ay) / d         # fixed crossing bearing
+    mid = Point((ax + bx) / 2.0, (ay + by) / 2.0)
+    near = [p for p in water_polys if p.distance(mid) < 2.0 * d]
+    if not near:
+        return None
+    boundary = unary_union(near).boundary
+    arc_a = boundary.intersection(Point(ax, ay).buffer(search_mm))
+    arc_b = boundary.intersection(Point(bx, by).buffer(search_mm))
+    if arc_a.is_empty or arc_b.is_empty:
+        return None
+
+    def _pts(geom):
+        geoms = getattr(geom, "geoms", [geom])
+        out = []
+        for g in geoms:
+            if g.length > 0:
+                g = shapely.segmentize(g, max_segment_length=0.15)
+                out.extend(g.coords)
+        return np.asarray(out) if out else None
+
+    A, B = _pts(arc_a), _pts(arc_b)
+    if A is None or B is None:
+        return None
+    # along-bearing (t) and lateral (o) coordinates of each shore sample;
+    # the crossing = the closest a/b pair that lies on one bearing line
+    ta, oa = A @ (ux, uy), A @ (-uy, ux)
+    tb, ob = B @ (ux, uy), B @ (-uy, ux)
+    gaps = tb[:, None] - ta[None, :]
+    valid = (np.abs(ob[:, None] - oa[None, :]) < 1.0) & (gaps > 0)
+    if not valid.any():
+        return None
+    gaps = np.where(valid, gaps, np.inf)
+    j, i = np.unravel_index(np.argmin(gaps), gaps.shape)
+    gap = float(gaps[j, i])
+    if not (0.25 * d <= gap <= 1.6 * d):          # arcs on one shore / wrong bay
+        return None
+    tc = (ta[i] + tb[j]) / 2.0
+    o = (oa[i] + ob[j]) / 2.0
+    return (tc * ux - o * uy, tc * uy + o * ux, gap, math.atan2(uy, ux))
+
+
+def clear_zones(cfg):
+    """(x, y, radius) discs where building footprints make way for a landmark
+    (items opting in via clear_buildings, e.g. the Opera House, whose Overture
+    extrusion would clash with the procedural shells)."""
+    lcfg = cfg.raw.get("landmarks", {})
+    if not lcfg.get("enabled"):
+        return []
+    zones = []
+    for item in lcfg.get("items", []):
+        if item.get("clear_buildings") and "lat" in item:
+            mx, my = _model_xy(cfg, item["lon"], item["lat"])
+            r = float(item.get("clear_radius_mm", 0.45 * float(item["size_mm"])))
+            zones.append((mx, my, r))
+    return zones
+
+
+def build_landmarks(cfg, sampler, color, water_polys=None):
     lcfg = cfg.raw.get("landmarks", {})
     if not lcfg.get("enabled"):
         return None
@@ -243,26 +372,43 @@ def build_landmarks(cfg, sampler, color):
     meshes = []
     for item in lcfg.get("items", []):
         kind = item["type"]
-        if kind == "file":
-            mesh = _from_file(cfg.path.parent / item["file"],
-                              float(item["size_mm"]), item.get("up", "z"))
-        elif kind in _GENERATORS:
-            mesh = _GENERATORS[kind](float(item["size_mm"]))
-        else:
-            print(f"Landmark  : unknown type '{kind}', skipped")
-            continue
+        size = float(item["size_mm"])
 
+        # --- placement first: spans may re-fit their size to the shoreline ---
         if "end_a" in item and "end_b" in item:           # span between two points
             ax, ay = _model_xy(cfg, item["end_a"][1], item["end_a"][0])
             bx, by = _model_xy(cfg, item["end_b"][1], item["end_b"][0])
             mx, my = (ax + bx) / 2.0, (ay + by) / 2.0
             angle = math.atan2(by - ay, bx - ax) + math.radians(float(item.get("rotation_deg", 0.0)))
             base_z = float(item.get("base_z_mm", water_level))
+            if item.get("snap_to_shore", True):
+                fit = _fit_span_to_shore(ax, ay, bx, by, water_polys)
+                if fit:
+                    mx, my, gap, bearing = fit
+                    angle = bearing + math.radians(float(item.get("rotation_deg", 0.0)))
+                    if kind == "harbour_bridge":
+                        # pylon centres sit at +-0.247 L; land them 0.6 mm past
+                        # the waterline so the bridge connects, not hovers
+                        size = (gap + 1.2) / 0.494
+                    else:
+                        size = 2.3 * gap   # real bridge: total/arch ~ 2.3
+                    print(f"Landmark  : {kind} snapped to shore, water gap "
+                          f"{gap:.1f} mm, bearing {math.degrees(bearing):.1f} deg "
+                          f"-> length {size:.1f} mm")
         else:                                              # point landmark
             mx, my = _model_xy(cfg, item["lon"], item["lat"])
             angle = math.radians(float(item.get("rotation_deg", 0.0)))
             ground = float(sampler(mx, my)[0])
             base_z = float(item.get("base_z_mm", ground)) - 0.4   # sink to fuse
+
+        # --- build the mesh at its final size ---
+        if kind == "file":
+            mesh = _from_file(cfg.path.parent / item["file"], size, item.get("up", "z"))
+        elif kind in _GENERATORS:
+            mesh = _GENERATORS[kind](size)
+        else:
+            print(f"Landmark  : unknown type '{kind}', skipped")
+            continue
 
         mesh.apply_transform(T.rotation_matrix(angle, [0, 0, 1]))
         mesh.apply_translation([mx, my, base_z])

@@ -8,7 +8,9 @@ and cleaned with buffer(0).
 
 from __future__ import annotations
 
+import hashlib
 import time
+from pathlib import Path
 
 import numpy as np
 import shapely
@@ -56,17 +58,26 @@ def _to_model(cfg: Config, geom):
 
 
 def _load_rows(con, sql, cfg, extra_cols, attempts=5):
+    # Overture deletes a release about two months after publishing it, so every
+    # query result is kept next to the config: rebuilds are quick and keep working
+    # after the pinned release is gone.
+    local = Path(cfg.path.parent, "cache", hashlib.md5(sql.encode()).hexdigest()[:16] + ".parquet")
     # Remote S3 reads occasionally hit a transient DNS / IO error; retry rather
     # than lose a multi-minute build.
     for i in range(attempts):
-        try:
-            rows = con.execute(sql).fetchall()
+        if local.exists():
             break
+        try:
+            local.parent.mkdir(parents=True, exist_ok=True)
+            part = local.with_suffix(".part")
+            con.execute(f"COPY ({sql}) TO '{part}' (FORMAT parquet)")
+            part.rename(local)
         except Exception as exc:
             if i == attempts - 1:
                 raise
             print(f"  Overture query retry {i + 1}/{attempts - 1} after: {str(exc)[:90]}")
             time.sleep(4 * (i + 1))
+    rows = con.execute(f"SELECT * FROM '{local}'").fetchall()
     out = []
     for row in rows:
         geom = wkb.loads(bytes(row[0]))

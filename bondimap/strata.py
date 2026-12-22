@@ -1,0 +1,326 @@
+"""Strata: Sydney as white terraces over black water, with swell running out from Bondi.
+
+Land climbs from the shore in equal contour terraces; the water is a flat black plane
+crossed by waves (waves.py). Colour depends on height alone, so a tile changes filament
+exactly once and needs no purge tower. The landmarks are separate gold parts set into
+pockets (jewels.py); hidden clips snap the four tiles together, and a hook in the back
+takes one nail (fixings.py).
+
+Everything is a stack of flat layers, one polygon per terrace, and every horizontal
+face sits on the print's own layer grid, so what is modelled is what prints.
+"""
+
+from __future__ import annotations
+
+import time
+from concurrent.futures import ThreadPoolExecutor
+from itertools import count
+from pathlib import Path
+
+import contourpy
+import numpy as np
+import shapely
+import trimesh
+from PIL import Image, ImageDraw
+from scipy.ndimage import gaussian_filter
+from shapely.geometry import LineString, MultiPolygon, Polygon, box
+from shapely.ops import unary_union
+
+from . import config, elevation, fixings, jewels, mesh, overture, viewer, waves
+from .build import _poly_parts
+from .export import write_project
+
+LAYER = 0.2               # print layer height; every top is a multiple
+WATER = 4.8               # still water, level with the plinth around the map
+SWAP = 5.6                # black below, white above: the one filament change in a tile
+STEP = 0.6                # height of one land terrace
+SMOOTH_PX = 3.0           # relief smoothing: calm contours, cliffs kept
+SEAM = 0.05               # each tile stops this far short of a seam
+LOW = 6                   # layers: rooflines up to here are drawn as rows
+BED = 256.0               # mm, X1C
+
+
+def top(i):
+    """Height of land terrace i; the first one is 0."""
+    return round(SWAP + STEP * (i + 1), 3)
+
+
+# --------------------------------------------------------------------------- #
+# Polygon helpers
+# --------------------------------------------------------------------------- #
+def _soft(g, r):
+    """Round g so that neither the shape nor its gaps get narrower than 2r."""
+    return g.buffer(-r).buffer(2 * r).buffer(-r).simplify(0.02)
+
+
+def _tidy(g, area):
+    """Drop specks and fill pinholes smaller than `area` mm2."""
+    return MultiPolygon([Polygon(p.exterior, [h for h in p.interiors if Polygon(h).area >= area])
+                         for p in _poly_parts(g) if p.area >= area])
+
+
+def _rounded(lo, hi, r):
+    return box(lo + r, lo + r, hi - r, hi - r).buffer(r, quad_segs=90)
+
+
+def _raster(g, n, origin, pitch):
+    """Boolean grid of g; big polygons first so islands inside holes survive."""
+    img = Image.new("1", (n, n))
+    d = ImageDraw.Draw(img)
+    for p in sorted(_poly_parts(g), key=lambda q: -q.area):
+        for ring, fill in [(p.exterior, 1)] + [(h, 0) for h in p.interiors]:
+            d.polygon([tuple(v) for v in (np.asarray(ring.coords) - origin) / pitch], fill=fill)
+    return np.asarray(img)
+
+
+# --------------------------------------------------------------------------- #
+# Land: one nested polygon per terrace
+# --------------------------------------------------------------------------- #
+def shoreline(water, around):
+    """-> (land, inland ponds). The sea is whatever connects to the ocean."""
+    bodies = _poly_parts(unary_union([w.buffer(0.02) for w in water]))
+    sea = max(bodies, key=lambda p: p.area)
+    land = _tidy(_soft(around.difference(sea), 0.3), 1.0)
+    ponds = _tidy(_soft(unary_union([p for p in bodies if p is not sea]), 0.3), 3.0)
+    return land, ponds
+
+
+def land_steps(relief, axis, land, ponds):
+    """Contour terraces of the relief (mm), each resting inside the one below."""
+    pitch = axis[1] - axis[0]
+    m = _raster(land, len(axis), axis[0], pitch).astype(float)
+    # Smooth with land cells only, so the sea does not drag the cliff tops down.
+    relief = gaussian_filter(relief * m, SMOOTH_PX) / np.maximum(gaussian_filter(m, SMOOTH_PX), 1e-3)
+    gen = contourpy.contour_generator(axis, axis, relief, fill_type="OuterOffset")
+    out = [land]
+    for n in count(1):
+        pts, offs = gen.filled(n * STEP, 1e6)
+        rings = [Polygon(p[o[0]:o[1]], [p[a:b] for a, b in zip(o[1:-1], o[2:])]).buffer(0)
+                 for p, o in zip(pts, offs)]
+        g = _tidy(_tidy(_soft(unary_union(rings), 0.35), 1.5).intersection(out[-1]), 0.5)
+        if g.is_empty:
+            break
+        out.append(g)
+    # Ponds sink one step into whichever terrace holds them.
+    for pond in _poly_parts(ponds):
+        held = [i for i, g in enumerate(out) if g.contains(pond.centroid)]
+        if held:
+            for i in range(held[-1], len(out)):
+                out[i] = out[i].difference(pond)
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# City
+# --------------------------------------------------------------------------- #
+def _rows(footprints, terrace):
+    """Merge neighbours closer than one nozzle line into rows and drop what is
+    still too thin to print. Streets and yards stay open as the drawing's lines,
+    and a row ends where its terrace does, so slopes keep their clean contours."""
+    g = shapely.union_all(footprints).buffer(0.15, join_style="mitre", mitre_limit=2)
+    g = g.intersection(terrace).buffer(-0.35, join_style="mitre", mitre_limit=2)
+    return _tidy(g.buffer(0.24, join_style="mitre", mitre_limit=2).simplify(0.02), 0.3)
+
+
+def city(buildings, k, level_at, terraces):
+    """-> [(polygon, z0, z1)]. Low roofs become rows, stepped by height; anything
+    taller than LOW layers stands as its own tower."""
+    foot = np.array([g for g, _ in buildings], dtype=object)
+    h = np.array([v for _, v in buildings], dtype=float)
+    # Low buildings are lifted a little so a cottage is still two solid layers.
+    layers = np.maximum(2, np.round(h * k * (1 + 0.5 * np.exp(-h / 15)) / LAYER)).astype(int)
+    level = level_at(shapely.get_coordinates(shapely.centroid(foot)))
+    ok = (level >= 0) & (shapely.area(foot) > 0.05)         # drops sheds and garages
+    foot, layers, level = foot[ok], layers[ok], level[ok]
+
+    groups = [(lv, q) for lv in np.unique(level) for q in range(2, LOW + 1)]
+    with ThreadPoolExecutor() as pool:                     # shapely works outside the GIL
+        rows = pool.map(lambda g: _rows(foot[(level == g[0]) & (layers >= g[1])], terraces[g[0]]), groups)
+        out, below = [], None
+        for (lv, q), g in zip(groups, rows):
+            if q > 2:
+                g = _tidy(g.intersection(below), 0.3)      # no roof reaches out past the layer under it
+            out += [(p, top(lv) + (0 if q == 2 else q - 1) * LAYER, top(lv) + q * LAYER) for p in _poly_parts(g)]
+            below = g
+
+    for p, lv, q in zip(*(a[layers > LOW] for a in (foot, level, layers))):
+        p = p.buffer(0.04, join_style="mitre", mitre_limit=2)     # flush with the rows below
+        w = min(np.hypot(*np.diff(np.asarray(p.minimum_rotated_rectangle.exterior.coords)[:3], axis=0).T))
+        if w < 0.9:                                         # slimmest tower that prints cleanly
+            p, w = p.buffer((0.9 - w) / 2, join_style="mitre", mitre_limit=2), 0.9
+        for part in _poly_parts(p.intersection(terraces[0])):
+            if part.area > 0.3:                             # stands on the lowest terrace it overhangs
+                low = max(0, min(lv, int(level_at(np.asarray(part.exterior.coords)).min())))
+                out.append((part, top(low), top(lv) + min(q, int(12 * w / LAYER)) * LAYER))
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Lettering
+# --------------------------------------------------------------------------- #
+def lettering(text, cap, gap, right, base):
+    """A line of widely set capitals ending at `right`."""
+    from matplotlib.font_manager import FontProperties
+    from matplotlib.textpath import TextPath
+
+    font = FontProperties(family=["Futura", "Avenir Next", "DejaVu Sans"])
+    size = cap / TextPath((0, 0), "E", 100, prop=font).get_extents().height * 100
+    out, x = [], right
+    for ch in reversed(text):
+        if ch == " ":
+            x -= cap / 2
+            continue
+        g = Polygon()
+        rings = [Polygon(r) for r in TextPath((0, 0), ch, size, prop=font).to_polygons() if len(r) > 3]
+        for r in sorted(rings, key=lambda q: -q.area):
+            g = g.symmetric_difference(r)
+        out.append(shapely.transform(g, lambda p, dx=x - g.bounds[2]: p + (dx, base)))
+        x -= g.bounds[2] - g.bounds[0] + gap
+    return unary_union(out).buffer(0.06)
+
+
+# --------------------------------------------------------------------------- #
+# Assembly
+# --------------------------------------------------------------------------- #
+def design(cfg, water, buildings, relief, bed):
+    """-> (slabs [(tone, polygon, z0, z1)], jewels), in piece millimetres."""
+    m, size = float(cfg["model"]["margin_mm"]), cfg.size_mm
+    full, r = size + 2 * m, float(cfg["model"]["corner_radius_mm"])
+    plate, sheet = _rounded(0, full, r), _rounded(m, full - m, r - m)
+    k = cfg.scale
+    kz = k * float(cfg["model"]["building_height_scale"])
+
+    def at(lat, lon):
+        x, y = cfg.utm_to_model(*cfg.to_utm.transform(lon, lat))
+        return float(x) + m, float(y) + m
+
+    water = shapely.transform(np.array(water, dtype=object), lambda p: p + m)
+    buildings = list(zip(shapely.transform(np.array([g for g, _ in buildings], dtype=object),
+                                           lambda p: p + m), [h for _, h in buildings]))
+    land, ponds = shoreline(water, box(-waves.OVER, -waves.OVER, full + waves.OVER, full + waves.OVER))
+
+    opera = jewels.opera_house(k, at(*jewels.OPERA_AT), SWAP)
+    land = _soft(land.union(opera.land), 0.3)
+    axis = np.linspace(m, m + size, relief.shape[0])
+    terraces = land_steps(relief, axis, land.intersection(sheet), ponds)
+    print(f"Land      : {len(terraces)} terraces of "
+          f"{STEP / k / float(cfg['model']['vertical_exaggeration']):.2f} m, top {top(len(terraces) - 1)} mm")
+
+    pitch = axis[1] - axis[0]
+    grid = sum(_raster(g, len(axis), m, pitch).astype(np.int16) for g in terraces) - 1     # -1 is water
+
+    def level_at(xy):
+        i = np.clip(np.round((np.atleast_2d(xy) - m) / pitch).astype(int), 0, len(axis) - 1)
+        return grid[i[:, 1], i[:, 0]]
+
+    def ground(x, y):
+        i = int(level_at((x, y))[0])
+        return top(i) if i >= 0 else WATER
+
+    bridge = jewels.harbour_bridge(k, at(*jewels.BRIDGE_AT[0]), at(*jewels.BRIDGE_AT[1]), ground,
+                                   WATER, top(0), top(5))
+    spot = at(*jewels.TOWER_AT)
+    gems = [opera, bridge, jewels.sydney_tower(k, spot, ground(*spot))]
+    for area, z in (f for j in gems for f in j.fills):
+        terraces = [g.union(area) if top(i) <= z + 1e-6 else g for i, g in enumerate(terraces)]
+
+    slabs = []
+
+    def lay(tone, area, z0, z1):
+        for hole, floor in (h for j in gems for h in j.pockets):
+            if floor < z1 - 1e-6:
+                area = area.difference(hole)
+        slabs.extend((tone, p, z0, z1) for p in _poly_parts(area))
+
+    # Black: the base, hollowed for the clips and the nail. The first two layers stand back
+    # from the seams, so a squashed first layer cannot hold the joint open.
+    seams = unary_union([LineString([(full / 2, -1), (full / 2, full + 1)]),
+                         LineString([(-1, full / 2), (full + 1, full / 2)])])
+    cuts = [(seams.buffer(0.35, cap_style="flat"), 0.0, 2 * LAYER),
+            (fixings.slots(full), fixings.FLOOR, fixings.ROOF), *fixings.hook()]
+    heights = sorted({0.0, WATER, *(z for _, *span in cuts for z in span)})
+    for z0, z1 in zip(heights, heights[1:]):
+        lay("sea", plate.difference(unary_union([g for g, a, b in cuts if a < z1 and b > z0])), z0, z1)
+    swell = waves.crests(*waves.phase(cfg, bed, land, m, full), sheet.difference(terraces[0]), sheet, LAYER)
+    for p, z0, z1 in swell:
+        lay("sea" if WATER + z1 <= SWAP + 1e-6 else "land", p, round(WATER + z0, 3), round(WATER + z1, 3))
+    title = lettering(cfg["title"], 4.0, 1.7, full - r - 2, m / 2 - 2)
+    lay("sea", title, WATER, SWAP)
+
+    # White: the terraces, the city, the title's face (and the crests that got this high).
+    lay("land", title, SWAP, SWAP + 2 * LAYER)
+    lay("sea", terraces[0], WATER, SWAP)
+    for i, g in enumerate(terraces):
+        lay("land", g, SWAP if i == 0 else top(i - 1), top(i))
+    clear = unary_union([j.clear for j in gems])
+    blocks = [(p, z0, z1) for g, z0, z1 in city(buildings, kz, level_at, terraces)
+              for p in ([g] if not g.intersects(clear) else _poly_parts(g.difference(clear)))
+              if p.area > 0.2]
+    print(f"City      : {len(buildings):,} footprints -> {len(blocks):,} printable blocks")
+    print(f"Swell     : {len(swell):,} wave layers")
+    slabs += [("land", p, z0, z1) for p, z0, z1 in blocks]
+    return slabs, gems
+
+
+def turn(v, quarters, origin):
+    """Piece xyz -> plate xyz: move `origin` to 0,0, then rotate by quarter turns."""
+    x, y, z = (np.asarray(v, dtype=float) - (*origin, 0)).T
+    for _ in range(quarters):
+        x, y = -y, x
+    return np.column_stack([x, y, z])
+
+
+def solid(slabs):
+    """One mesh from [(polygon, z0, z1)]: a stack of closed prisms."""
+    # Clockwise rings give mesh._prism outward-facing walls.
+    parts = [mesh._prism(shapely.orient_polygons(p, exterior_cw=True), z0, z1) for p, z0, z1 in slabs]
+    start = np.cumsum([0] + [len(v) for v, _ in parts])
+    return trimesh.Trimesh(np.vstack([v for v, _ in parts]),
+                           np.vstack([f + n for (_, f), n in zip(parts, start)]), process=False)
+
+
+def tiles(slabs, full):
+    """Yield (row, col, {tone: mesh in piece mm}) for the 2x2 tiles."""
+    geoms = np.array([s[1] for s in slabs], dtype=object)
+    half = full / 2
+    for r in (0, 1):
+        for c in (0, 1):
+            quarter = box(half + SEAM if c else 0, half + SEAM if r else 0,
+                          full if c else half - SEAM, full if r else half - SEAM)
+            parts = {"sea": [], "land": []}
+            for (tone, _, z0, z1), g in zip(slabs, shapely.intersection(geoms, quarter)):
+                parts[tone] += [(p, z0, z1) for p in _poly_parts(g) if p.area > 0.1]   # no slivers off a seam
+            yield r, c, {tone: solid(p) for tone, p in parts.items()}
+
+
+def save(cfg, slabs, gems, out):
+    """Write print projects for the four tiles, the landmarks and the clips, and the viewer."""
+    name, colors = cfg["output"]["name"], cfg["colors"]
+    ink = [colors["sea"], colors["land"]]
+    full = cfg.size_mm + 2 * float(cfg["model"]["margin_mm"])
+    shown = []
+    for j in gems:
+        x, y, _ = j.mesh.centroid
+        shown.append((f"r{int(y > full / 2)}c{int(x > full / 2)}", j.name, j.mesh.vertices, j.mesh.faces))
+    for r, c, parts in tiles(slabs, full):
+        shown += [(f"r{r}c{c}", tone, m.vertices, m.faces) for tone, m in parts.items()]
+        for m in parts.values():        # on the bed the rounded corner faces the printer's no-go zone
+            m.vertices = turn(m.vertices, {(0, 0): 0, (0, 1): 3, (1, 1): 2, (1, 0): 1}[r, c], (c * full, r * full))
+        write_project(out / f"{name}_r{r}c{c}.3mf", {t: (m, i) for i, (t, m) in enumerate(parts.items(), 1)},
+                      "tile", ink, at=(3.0, 5.6))         # clear of the X1C's priming lines along the front
+    write_project(out / f"{name}_clips.3mf", {"clips": (solid(fixings.plate(WATER)), 1)}, "tile", ink, at=(60, 70))
+    write_project(out / f"{name}_landmarks.3mf", {n: (m, 1) for n, m in jewels.for_plate(gems)},
+                  "landmarks", [colors["landmarks"]], at=(100, BED / 2))
+    viewer.write(out / f"{name}.html", shown, colors)
+
+
+def run(config_path):
+    t0 = time.time()
+    cfg = config.load(config_path)
+    with ThreadPoolExecutor() as pool:                     # the layers download independently
+        layers = [pool.submit(f, cfg) for f in (overture.fetch_water, overture.fetch_buildings,
+                                                elevation.build_terrain, waves.seabed)]
+        slabs, gems = design(cfg, *(f.result() for f in layers))
+    out = Path(cfg.path.parent, cfg["output"]["dir"])
+    save(cfg, slabs, gems, out)
+    print(f"\nDone in {time.time() - t0:.0f}s -> {out}")

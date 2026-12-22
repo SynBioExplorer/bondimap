@@ -22,7 +22,7 @@
   "elevation": { "source": "mapterhorn", "zoom": 14,
     "mapterhorn_url": "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp",
     "fallback_url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png" },
-  "overture": { "release": "2026-05-20.0", "s3_region": "us-west-2",
+  "overture": { "release": "2026-12-16.0", "s3_region": "us-west-2",
     "green_subtypes": ["forest","grass","wood","tree","scrub","heath","wetland","park","garden",
                        "recreation_ground","golf_course","cemetery","national_park","nature_reserve",
                        "meadow","grassland","greenfield","village_green","pitch"] },

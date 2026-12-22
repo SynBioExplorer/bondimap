@@ -8,6 +8,7 @@ colours are guaranteed to survive, unlike trimesh's generic 3MF export.
 
 from __future__ import annotations
 
+import json
 import zipfile
 from pathlib import Path
 
@@ -80,3 +81,47 @@ def write_3mf(path, named_meshes: dict, colors: dict):
 
     tris = sum(len(m.faces) for _, m in items)
     print(f"  wrote {path.name}  ({len(items)} objects, {tris:,} triangles)")
+
+
+def write_project(path, parts: dict, preset: str, colors: list, at=(0.0, 0.0)):
+    """Write a Bambu Studio project that opens ready to slice.
+
+    parts: {name: (trimesh, filament number)}, kept together as one object and
+    shifted by `at` on the plate. preset: a settings export in presets/ (printer,
+    process and one filament per entry of `colors`, with colours filled in here).
+    """
+    settings = json.loads(Path(__file__).with_name("presets").joinpath(f"{preset}.json").read_text())
+    settings["filament_colour"] = colors
+    whole = len(parts) + 1
+    meshes = "".join(f'<object id="{i}" type="model">{_mesh_xml(m)}</object>'
+                     for i, (m, _) in enumerate(parts.values(), 1))
+    model = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<model unit="millimeter" xml:lang="en-US" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+        'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">'
+        f'<metadata name="Application">BambuStudio-{settings["version"]}</metadata>'
+        '<metadata name="BambuStudio:3mfVersion">1</metadata>'
+        f'<resources>{meshes}<object id="{whole}" type="model"><components>'
+        + "".join(f'<component objectid="{i}"/>' for i in range(1, whole)) +
+        f'</components></object></resources><build><item objectid="{whole}" '
+        f'transform="1 0 0 0 1 0 0 0 1 {at[0]} {at[1]} 0" printable="1"/></build></model>'
+    )
+    meta = '<metadata key="{}" value="{}"/>'.format
+    config = (
+        f'<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="{whole}">'
+        + meta("name", Path(path).stem) + meta("extruder", 1)
+        + "".join(f'<part id="{i}" subtype="normal_part">{meta("name", name)}{meta("extruder", filament)}</part>'
+                  for i, (name, (_, filament)) in enumerate(parts.items(), 1))
+        + f'</object><plate>{meta("plater_id", 1)}<model_instance>{meta("object_id", whole)}'
+        f'{meta("instance_id", 0)}</model_instance></plate></config>'
+    )
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", _CONTENT_TYPES)
+        z.writestr("_rels/.rels", _RELS)
+        z.writestr("3D/3dmodel.model", model)
+        z.writestr("Metadata/model_settings.config", config)
+        z.writestr("Metadata/project_settings.config", json.dumps(settings, indent=1))
+    print(f"  wrote {path.name}  ({len(parts)} parts, {sum(len(m.faces) for m, _ in parts.values()):,} triangles)")

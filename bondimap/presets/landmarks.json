@@ -123,8 +123,8 @@
   "50"
  ],
  "different_settings_to_system": [
-  "enable_prime_tower;enable_support;support_on_build_plate_only;wall_generator",
-  "",
+  "enable_prime_tower;gap_infill_speed;inner_wall_speed;internal_solid_infill_speed;outer_wall_speed;small_perimeter_speed;sparse_infill_speed;top_surface_speed;wall_generator",
+  "slow_down_layer_time;slow_down_min_speed",
   ""
  ],
  "draft_shield": "disabled",
@@ -155,7 +155,7 @@
   "0"
  ],
  "enable_prime_tower": "0",
- "enable_support": "1",
+ "enable_support": "0",
  "enable_support_ironing": "0",
  "enable_tower_interface_features": "0",
  "enable_wrapping_detection": "0",
@@ -547,8 +547,8 @@
  "fuzzy_skin_scale": "1",
  "fuzzy_skin_thickness": "0.3",
  "gap_infill_speed": [
-  "350",
-  "350"
+  "30",
+  "30"
  ],
  "gcode_add_line_number": "0",
  "gcode_flavor": "marlin",
@@ -632,8 +632,8 @@
  "inner_wall_jerk": "9",
  "inner_wall_line_width": "0.45",
  "inner_wall_speed": [
-  "350",
-  "350"
+  "50",
+  "50"
  ],
  "interface_shells": "0",
  "interlocking_beam": "0",
@@ -646,8 +646,8 @@
  "internal_solid_infill_line_width": "0.42",
  "internal_solid_infill_pattern": "zig-zag",
  "internal_solid_infill_speed": [
-  "350",
-  "350"
+  "60",
+  "60"
  ],
  "ironing_direction": "45",
  "ironing_fan_speed": [
@@ -845,8 +845,8 @@
  "outer_wall_jerk": "9",
  "outer_wall_line_width": "0.42",
  "outer_wall_speed": [
-  "200",
-  "200"
+  "40",
+  "40"
  ],
  "overhang_1_4_speed": [
   "60",
@@ -1042,11 +1042,11 @@
   "1"
  ],
  "slow_down_layer_time": [
-  "4"
+  "12"
  ],
  "slow_down_min_speed": [
-  "20",
-  "20"
+  "10",
+  "10"
  ],
  "slowdown_end_acc": [
   "100000",
@@ -1073,8 +1073,8 @@
   "1000"
  ],
  "small_perimeter_speed": [
-  "50%",
-  "50%"
+  "25",
+  "25"
  ],
  "small_perimeter_threshold": [
   "0",
@@ -1096,8 +1096,8 @@
  "sparse_infill_line_width": "0.45",
  "sparse_infill_pattern": "grid",
  "sparse_infill_speed": [
-  "450",
-  "450"
+  "60",
+  "60"
  ],
  "spiral_mode": "0",
  "spiral_mode_max_xy_smoothing": "200%",
@@ -1146,7 +1146,7 @@
  "support_object_first_layer_gap": "0.2",
  "support_object_skip_flush": "0",
  "support_object_xy_distance": "0.35",
- "support_on_build_plate_only": "1",
+ "support_on_build_plate_only": "0",
  "support_remove_small_overhang": "1",
  "support_speed": [
   "150",
@@ -1191,8 +1191,8 @@
  "top_surface_line_width": "0.42",
  "top_surface_pattern": "monotonicline",
  "top_surface_speed": [
-  "200",
-  "200"
+  "40",
+  "40"
  ],
  "top_z_overrides_xy_distance": "0",
  "travel_acceleration": [

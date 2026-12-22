@@ -23,7 +23,7 @@ import shapely
 import trimesh
 from PIL import Image, ImageDraw
 from scipy.ndimage import gaussian_filter
-from shapely.geometry import LineString, MultiPolygon, Polygon, box
+from shapely.geometry import MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
 
 from . import config, elevation, fixings, jewels, mesh, overture, viewer, waves
@@ -35,8 +35,9 @@ WATER = 4.8               # still water, level with the plinth around the map
 SWAP = 5.6                # black below, white above: the one filament change in a tile
 STEP = 0.6                # height of one land terrace
 SMOOTH_PX = 3.0           # relief smoothing: calm contours, cliffs kept
-SEAM = 0.05               # each tile stops this far short of a seam
+REVEAL = 0.1              # above the base every tile stops this far short of a seam, so only the base touches
 LOW = 6                   # layers: rooflines up to here are drawn as rows
+SLIM = 7                  # a tower may be this many times taller than wide
 BED = 256.0               # mm, X1C
 
 
@@ -122,6 +123,11 @@ def _rows(footprints, terrace):
     return _tidy(g.buffer(0.24, join_style="mitre", mitre_limit=2).simplify(0.02), 0.3)
 
 
+def _width(p):
+    """Short side of the tightest box around p."""
+    return min(np.hypot(*np.diff(np.asarray(p.minimum_rotated_rectangle.exterior.coords)[:3], axis=0).T))
+
+
 def city(buildings, k, level_at, terraces):
     """-> [(polygon, z0, z1)]. Low roofs become rows, stepped by height; anything
     taller than LOW layers stands as its own tower."""
@@ -145,13 +151,15 @@ def city(buildings, k, level_at, terraces):
 
     for p, lv, q in zip(*(a[layers > LOW] for a in (foot, level, layers))):
         p = p.buffer(0.04, join_style="mitre", mitre_limit=2)     # flush with the rows below
-        w = min(np.hypot(*np.diff(np.asarray(p.minimum_rotated_rectangle.exterior.coords)[:3], axis=0).T))
-        if w < 0.9:                                         # slimmest tower that prints cleanly
-            p, w = p.buffer((0.9 - w) / 2, join_style="mitre", mitre_limit=2), 0.9
+        w, tall = _width(p), q * LAYER
+        want = min(max(1.0, tall / SLIM), max(1.0, w) + 0.6)      # a slim tower gains girth before it loses height
+        if w < want:
+            p = p.buffer((want - w) / 2, join_style="mitre", mitre_limit=2)
         for part in _poly_parts(p.intersection(terraces[0])):
-            if part.area > 0.3:                             # stands on the lowest terrace it overhangs
+            if part.area > 0.8:                             # stands on the lowest terrace it overhangs
                 low = max(0, min(lv, int(level_at(np.asarray(part.exterior.coords)).min())))
-                out.append((part, top(low), top(lv) + min(q, int(12 * w / LAYER)) * LAYER))
+                high = min(top(lv) + tall, top(low) + SLIM * _width(part))
+                out.append((part, top(low), round(high / LAYER) * LAYER))
     return out
 
 
@@ -218,11 +226,9 @@ def design(cfg, water, buildings, relief, bed):
         return top(i) if i >= 0 else WATER
 
     bridge = jewels.harbour_bridge(k, at(*jewels.BRIDGE_AT[0]), at(*jewels.BRIDGE_AT[1]), ground,
-                                   WATER, top(0), top(5))
+                                   top(0), top(5))
     spot = at(*jewels.TOWER_AT)
     gems = [opera, bridge, jewels.sydney_tower(k, spot, ground(*spot))]
-    for area, z in (f for j in gems for f in j.fills):
-        terraces = [g.union(area) if top(i) <= z + 1e-6 else g for i, g in enumerate(terraces)]
 
     slabs = []
 
@@ -232,26 +238,26 @@ def design(cfg, water, buildings, relief, bed):
                 area = area.difference(hole)
         slabs.extend((tone, p, z0, z1) for p in _poly_parts(area))
 
-    # Black: the base, hollowed for the clips and the nail. The first two layers stand back
-    # from the seams, so a squashed first layer cannot hold the joint open.
-    seams = unary_union([LineString([(full / 2, -1), (full / 2, full + 1)]),
-                         LineString([(-1, full / 2), (full + 1, full / 2)])])
-    cuts = [(seams.buffer(0.35, cap_style="flat"), 0.0, 2 * LAYER),
-            (fixings.slots(full), fixings.FLOOR, fixings.ROOF), *fixings.hook()]
+    # Black: the base, hollowed for the clips and the nail.
+    cuts = fixings.cuts(full)
     heights = sorted({0.0, WATER, *(z for _, *span in cuts for z in span)})
     for z0, z1 in zip(heights, heights[1:]):
         lay("sea", plate.difference(unary_union([g for g, a, b in cuts if a < z1 and b > z0])), z0, z1)
-    swell = waves.crests(*waves.phase(cfg, bed, land, m, full), sheet.difference(terraces[0]), sheet, LAYER)
+    swell = waves.crests(*waves.phase(cfg, bed, land, m, full), sheet.difference(terraces[0]), sheet, LAYER,
+                         round((SWAP - WATER) / LAYER))
     for p, z0, z1 in swell:
         lay("sea" if WATER + z1 <= SWAP + 1e-6 else "land", p, round(WATER + z0, 3), round(WATER + z1, 3))
     title = lettering(cfg["title"], 4.0, 1.7, full - r - 2, m / 2 - 2)
     lay("sea", title, WATER, SWAP)
 
     # White: the terraces, the city, the title's face (and the crests that got this high).
-    lay("land", title, SWAP, SWAP + 2 * LAYER)
+    lay("land", title, SWAP, SWAP + 3 * LAYER)
     lay("sea", terraces[0], WATER, SWAP)
     for i, g in enumerate(terraces):
         lay("land", g, SWAP if i == 0 else top(i - 1), top(i))
+    for area, z in (a for j in gems for a in j.adds):       # stonework that belongs to a landmark
+        lay("sea", area, WATER, SWAP)
+        lay("land", area, SWAP, round(z / LAYER) * LAYER)
     clear = unary_union([j.clear for j in gems])
     blocks = [(p, z0, z1) for g, z0, z1 in city(buildings, kz, level_at, terraces)
               for p in ([g] if not g.intersects(clear) else _poly_parts(g.difference(clear)))
@@ -283,12 +289,17 @@ def tiles(slabs, full):
     """Yield (row, col, {tone: mesh in piece mm}) for the 2x2 tiles."""
     geoms = np.array([s[1] for s in slabs], dtype=object)
     half = full / 2
+    # The slicer starts its walls in a corner. Taking the tip off keeps that blob out of the joint.
+    nicks = unary_union([Point(x, y).buffer(0.5, quad_segs=1)
+                         for x, y in ((half, half), (half, 0), (half, full), (0, half), (full, half))])
     for r in (0, 1):
         for c in (0, 1):
-            quarter = box(half + SEAM if c else 0, half + SEAM if r else 0,
-                          full if c else half - SEAM, full if r else half - SEAM)
+            quarter = [box(half + gap if c else 0, half + gap if r else 0,
+                           full if c else half - gap, full if r else half - gap).difference(nicks)
+                       for gap in (fixings.SEAM, REVEAL)]
+            own = np.array(quarter, dtype=object)[[int(s[3] > WATER + 1e-6) for s in slabs]]
             parts = {"sea": [], "land": []}
-            for (tone, _, z0, z1), g in zip(slabs, shapely.intersection(geoms, quarter)):
+            for (tone, _, z0, z1), g in zip(slabs, shapely.intersection(geoms, own)):
                 parts[tone] += [(p, z0, z1) for p in _poly_parts(g) if p.area > 0.1]   # no slivers off a seam
             yield r, c, {tone: solid(p) for tone, p in parts.items()}
 
@@ -304,13 +315,20 @@ def save(cfg, slabs, gems, out):
         shown.append((f"r{int(y > full / 2)}c{int(x > full / 2)}", j.name, j.mesh.vertices, j.mesh.faces))
     for r, c, parts in tiles(slabs, full):
         shown += [(f"r{r}c{c}", tone, m.vertices, m.faces) for tone, m in parts.items()]
-        for m in parts.values():        # on the bed the rounded corner faces the printer's no-go zone
-            m.vertices = turn(m.vertices, {(0, 0): 0, (0, 1): 3, (1, 1): 2, (1, 0): 1}[r, c], (c * full, r * full))
+        quarters = {(0, 0): 0, (0, 1): 3, (1, 1): 2, (1, 0): 1}[r, c]     # rounded corner to the printer's no-go zone
+        # The last towers standing would melt under a nozzle that never leaves, so every tile
+        # comes with a post in the free corner of the bed that takes up the time.
+        tip = parts["land"].bounds[1][2]
+        for (tone, m), z0, z1 in zip(parts.items(), (0.0, SWAP), (SWAP, tip)):
+            m.vertices = turn(m.vertices, quarters, (c * full, r * full))
+            parts[tone] = trimesh.util.concatenate([m, solid([(p, z0, z1) for p in jewels.cooler(24.0, 2.5)])])
         write_project(out / f"{name}_r{r}c{c}.3mf", {t: (m, i) for i, (t, m) in enumerate(parts.items(), 1)},
-                      "tile", ink, at=(3.0, 5.6))         # clear of the X1C's priming lines along the front
-    write_project(out / f"{name}_clips.3mf", {"clips": (solid(fixings.plate(WATER)), 1)}, "tile", ink, at=(60, 70))
+                      "tile", ink, at=(3.0, 5.6),         # clear of the X1C's priming lines along the front
+                      infill_direction="135" if quarters % 2 else "45")      # one grain across all four tiles
+    write_project(out / f"{name}_clips.3mf", {"clips": (solid(fixings.plate(WATER)), 1)}, "tile", ink, at=(45, 70),
+                  seam_position="back")                    # walls start on the flank of a clip, not on a hook
     write_project(out / f"{name}_landmarks.3mf", {n: (m, 1) for n, m in jewels.for_plate(gems)},
-                  "landmarks", [colors["landmarks"]], at=(100, BED / 2))
+                  "landmarks", [colors["landmarks"]], at=(90, 90))
     viewer.write(out / f"{name}.html", shown, colors)
 
 

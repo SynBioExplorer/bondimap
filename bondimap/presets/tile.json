@@ -142,8 +142,8 @@
  ],
  "different_settings_to_system": [
   "enable_prime_tower;wall_generator",
-  "",
-  "",
+  "slow_down_layer_time;slow_down_min_speed;textured_plate_temp;textured_plate_temp_initial_layer",
+  "slow_down_layer_time;slow_down_min_speed;textured_plate_temp;textured_plate_temp_initial_layer",
   ""
  ],
  "draft_shield": "disabled",
@@ -1212,14 +1212,14 @@
   "1"
  ],
  "slow_down_layer_time": [
-  "4",
-  "4"
+  "8",
+  "8"
  ],
  "slow_down_min_speed": [
-  "20",
-  "20",
-  "20",
-  "20"
+  "10",
+  "10",
+  "10",
+  "10"
  ],
  "slowdown_end_acc": [
   "100000",
@@ -1338,12 +1338,12 @@
  ],
  "template_custom_gcode": "",
  "textured_plate_temp": [
-  "55",
-  "55"
+  "60",
+  "60"
  ],
  "textured_plate_temp_initial_layer": [
-  "55",
-  "55"
+  "60",
+  "60"
  ],
  "thick_bridges": "0",
  "thumbnail_size": [

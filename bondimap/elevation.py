@@ -9,9 +9,11 @@ lon/lat for the lookup). The result is a height field in model millimetres.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import math
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
 import requests
@@ -38,23 +40,33 @@ def _decode_terrarium(img: Image.Image) -> np.ndarray:
     return a[..., 0] * 256.0 + a[..., 1] + a[..., 2] / 256.0 - 32768.0
 
 
-def _fetch_tile(z, x, y, primary_url, fallback_url):
-    """Return (tx, ty, elevation_512) or raise. Falls back to AWS on any miss."""
+def _fetch_tile(z, x, y, primary_url, fallback_url, cache):
+    """Return (tx, ty, elevation_512). Falls back to AWS on any miss; tiles are kept in `cache`."""
+    trouble = None
     for url in (primary_url, fallback_url):
         if not url:
             continue
+        url = url.format(z=z, x=x, y=y)
+        local = cache / hashlib.md5(url.encode()).hexdigest()[:16]
         try:
-            r = requests.get(url.format(z=z, x=x, y=y), headers=_HEADERS, timeout=30)
-            if r.status_code != 200 or not r.content:
-                continue
-            img = Image.open(io.BytesIO(r.content))
+            if not local.exists():
+                r = requests.get(url, headers=_HEADERS, timeout=30)
+                if r.status_code in (204, 403, 404) or (r.ok and not r.content):
+                    continue  # the source has no such tile (S3 answers 403 for that)
+                r.raise_for_status()
+                _decode_terrarium(Image.open(io.BytesIO(r.content)))
+                local.with_suffix(".part").write_bytes(r.content)
+                local.with_suffix(".part").rename(local)
+            img = Image.open(local)
             elev = _decode_terrarium(img)
             if elev.shape[0] != TILE:  # AWS PNG is 256 -> upsample to the mosaic grid
                 img = img.resize((TILE, TILE), Image.BILINEAR)
                 elev = _decode_terrarium(img)
             return x, y, elev
-        except Exception:
-            continue
+        except Exception as exc:
+            trouble = exc
+    if trouble:  # a flat square in the model would go unnoticed until it is printed
+        raise RuntimeError(f"Could not fetch terrain tile {z}/{x}/{y}: {trouble}") from trouble
     # No data anywhere for this tile (e.g. open ocean): treat as sea level.
     return x, y, np.zeros((TILE, TILE), dtype=np.float64)
 
@@ -77,7 +89,10 @@ def build_terrain(cfg: Config) -> np.ndarray:
     primary = cfg["elevation"]["mapterhorn_url"]
     fallback = cfg["elevation"]["fallback_url"]
 
-    jobs = [(z, tx, ty, primary, fallback)
+    cache = Path(cfg.path.parent, "cache", "terrain")
+    cache.mkdir(parents=True, exist_ok=True)
+
+    jobs = [(z, tx, ty, primary, fallback, cache)
             for tx in range(tx0, tx1 + 1) for ty in range(ty0, ty1 + 1)]
     with ThreadPoolExecutor(max_workers=8) as ex:
         for tx, ty, elev in ex.map(lambda a: _fetch_tile(*a), jobs):

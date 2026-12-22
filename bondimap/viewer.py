@@ -1,4 +1,5 @@
-"""Self-contained HTML viewer showing the exact print geometry, undecimated."""
+"""Single-file HTML viewer showing the exact print geometry, undecimated.
+The page loads three.js from a CDN, so it needs a connection the first time."""
 
 from __future__ import annotations
 

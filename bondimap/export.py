@@ -83,15 +83,18 @@ def write_3mf(path, named_meshes: dict, colors: dict):
     print(f"  wrote {path.name}  ({len(items)} objects, {tris:,} triangles)")
 
 
-def write_project(path, parts: dict, preset: str, colors: list, at=(0.0, 0.0)):
+def write_project(path, parts: dict, preset: str, colors: list, at=(0.0, 0.0), **changes):
     """Write a Bambu Studio project that opens ready to slice.
 
     parts: {name: (trimesh, filament number)}, kept together as one object and
     shifted by `at` on the plate. preset: a settings export in presets/ (printer,
-    process and one filament per entry of `colors`, with colours filled in here).
+    process and one filament per entry of `colors`, with colours filled in here);
+    `changes` are process settings that differ for this one plate.
     """
     settings = json.loads(Path(__file__).with_name("presets").joinpath(f"{preset}.json").read_text())
-    settings["filament_colour"] = colors
+    settings.update(changes, filament_colour=colors)
+    settings["different_settings_to_system"][0] = ";".join(
+        sorted({*settings["different_settings_to_system"][0].split(";"), *changes} - {""}))
     whole = len(parts) + 1
     meshes = "".join(f'<object id="{i}" type="model">{_mesh_xml(m)}</object>'
                      for i, (m, _) in enumerate(parts.values(), 1))

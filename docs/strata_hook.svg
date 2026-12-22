@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 410" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#444">
+<title>How the piece hangs on one nail</title>
+<rect width="680" height="410" fill="#fff"/>
+<rect x="56" y="54" width="44" height="312" fill="#d1d1d1" stroke="#878787" stroke-width=".5"/>
+<path d="M100 54H167V366H100V312H157.6V108H121.6V180H100Z" fill="#444" stroke="#878787" stroke-width=".5"/>
+<rect x="167" y="54" width="43" height="312" fill="#efefef" stroke="#878787" stroke-width=".5"/>
+<path d="M64 188L70 180H134V153H148V237H134V210H70L64 202Z" fill="#ef9f27" stroke="#854f0b" stroke-width=".5"/>
+<g stroke="#878787" stroke-width=".7" stroke-dasharray="3 3"><path d="M111 124L222 110M148 195H222M112 288H222"/></g>
+<text x="78" y="44" text-anchor="middle">Wall</text><text x="188" y="44" text-anchor="middle">Front</text>
+<text x="228" y="114">Lip rests on the nail</text><text x="228" y="199">Nail head</text><text x="228" y="292">Opening for the head</text>
+<rect x="380" y="54" width="240" height="312" fill="#444" stroke="#878787" stroke-width=".5"/>
+<path d="M436 182.8L444 190L452 182.8L460 190L468 182.8L476 190L484 182.8L492 190L500 182.8L508 190L516 182.8L524 190L532 182.8L540 190L548 182.8L556 190L564 182.8V278H436Z" fill="#b3b3b3" stroke="#878787" stroke-width=".5"/>
+<rect x="404" y="142" width="192" height="136" fill="none" stroke="#d1d1d1" stroke-width=".7" stroke-dasharray="4 4"/>
+<circle cx="500" cy="198" r="28" fill="none" stroke="#ef9f27" stroke-dasharray="4 3"/>
+<circle cx="500" cy="198" r="10" fill="#ef9f27" stroke="#854f0b" stroke-width=".5"/>
+<text x="133" y="390" text-anchor="middle">Cut from the side</text><text x="500" y="390" text-anchor="middle">Seen from behind</text>
+</svg>

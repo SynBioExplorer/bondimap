@@ -1,7 +1,7 @@
 """Swell radiating from Bondi Beach across the black water.
 
 The pattern is a 12 s groundswell leaving the sand, drawn to scale: crests lie
-225 m apart in deep water (8.3 mm on the piece) and bunch up where the seabed
+225 m apart in deep water (8.3 mm at this scale) and bunch up where the seabed
 shoals. They start out following the beach, bend over the surveyed seabed, wrap
 around the headlands and run through the Heads into the harbour. Near Bondi a
 crest is tall enough to reach the white filament; further out it sinks back into
@@ -108,8 +108,9 @@ def phase(cfg, bed, land, margin, full):
     return ax, out[tuple(distance_transform_edt(~wet, return_distances=False, return_indices=True))]
 
 
-def crests(ax, count_, sea, sheet, layer):
-    """-> [(polygon, z0, z1)] above still water: each crest a stack of ever narrower layers."""
+def crests(ax, count_, sea, sheet, layer, black):
+    """-> [(polygon, z0, z1)] above still water: each crest a stack of ever narrower layers,
+    white from layer `black` up."""
     lines = contourpy.contour_generator(ax, ax, count_, fill_type="OuterOffset")
 
     def cut(job):
@@ -127,7 +128,9 @@ def crests(ax, count_, sea, sheet, layer):
         if round(high / layer) == 0:
             break
         # Sharp crests and long flat troughs, like the real thing: height falls off as cos^4.
-        jobs += [(n - 0.4, math.acos(((j + 0.5) * layer / high) ** 0.25) / math.pi, j)
-                 for j in range(round(high / layer))]
+        half = [math.acos(((j + 0.5) * layer / high) ** 0.25) / math.pi for j in range(round(high / layer))]
+        if len(half) > black:                               # white needs three layers to hide the black below
+            half += half[-1:] * (black + 3 - len(half))
+        jobs += [(n - 0.4, h, j) for j, h in enumerate(half)]
     with ThreadPoolExecutor() as pool:
         return [s for part in pool.map(cut, jobs) for s in part]

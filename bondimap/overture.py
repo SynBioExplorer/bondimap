@@ -193,7 +193,7 @@ def _slim(poly, tol_mm=0.04):
 
 def fetch_green(cfg: Config):
     """Parks / forest / grass etc. from base.land and base.land_use -> polygons."""
-    wanted = set(cfg["overture"]["green_subtypes"])
+    wanted = sorted(set(cfg["overture"]["green_subtypes"]))      # a fixed order, so the cache key is too
     quoted = ", ".join(f"'{s}'" for s in wanted)
     con = _connect(cfg)
     out = []

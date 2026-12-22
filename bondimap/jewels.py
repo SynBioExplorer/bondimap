@@ -1,12 +1,12 @@
-"""The three landmarks as separate metal-filament parts ("jewels").
+"""The three landmarks as separate gold parts ("jewels").
 
 Each is modelled from its real plan (Overture building parts, metres relative to
-a fixed lon/lat) and printed on its own plate, then set into a pocket in the
-tile. That keeps the accent filament out of the tiles, so a tile never swaps
-colours inside a layer, and lets the small parts run at a finer layer height.
+a fixed lon/lat) and printed on its own plate, then set into the tile. That keeps
+the gold out of the tiles, so a tile never swaps colours inside a layer.
 
-Every generator returns a Jewel in *piece* millimetres with its flat underside
-on `z0`; `pockets` are (polygon, floor_z) recesses the tile must leave for it.
+Parts this small fail when members get thinner than a nozzle line or a layer has no
+time to cool, so the shapes and the plate (see for_plate) are built around that.
+Every generator returns a Jewel in *piece* millimetres.
 """
 
 from __future__ import annotations
@@ -26,17 +26,22 @@ CLEARANCE = 0.20          # mm per side between a jewel and its pocket
 OPERA_AT = (-33.857110, 151.214973)                                  # Concert Hall, foot of the main ridge
 BRIDGE_AT = ((-33.854547, 151.209263), (-33.850025, 151.212078))     # centre of each pylon pair
 TOWER_AT = (-33.870450, 151.208780)
-REACH = 5.6               # mm of golden approach span beyond each pylon pair
+FINE = 0.08               # layer height of the landmarks plate; its first layer is 0.2
 
 
 @dataclass
 class Jewel:
     name: str
-    mesh: trimesh.Trimesh
-    pockets: list = field(default_factory=list)   # [(polygon, floor_z)]
+    mesh: trimesh.Trimesh                         # where it stands in the piece
+    pockets: list = field(default_factory=list)   # [(polygon, floor_z)] cut out of the tile
     clear: Polygon | None = None                  # no buildings in here
     land: Polygon | None = None                   # shoreline is widened to hold it
-    fills: list = field(default_factory=list)     # [(polygon, top_z)] ground raised to meet it
+    adds: list = field(default_factory=list)      # [(polygon, top_z)] built up from the water in the tile
+    lying: trimesh.Trimesh | None = None          # the part as it is printed, if not upright
+
+
+def _parts(g):
+    return [p for p in getattr(g, "geoms", [g]) if not p.is_empty]
 
 
 def _extrude(poly, z0, z1):
@@ -166,112 +171,122 @@ def opera_house(k, xy, z0, enlarge=2.0):
 # --------------------------------------------------------------------------- #
 # Harbour Bridge
 # --------------------------------------------------------------------------- #
-def harbour_bridge(k, south_xy, north_xy, ground, z0, shore_z, deck_z, z_exag=1.6):
+def harbour_bridge(k, south_xy, north_xy, ground, shore_z, deck_z, z_exag=1.6):
     """Through-arch on its true axis between the four mapped pylons.
 
-    south_xy / north_xy are the pylon-pair centres in piece mm, `ground(x, y)`
-    the terrace height there. Everything stands on the pocket floor `z0` and the
-    deck top is `deck_z`. The steel ends REACH mm inland; from there the tile
-    carries the road on, level, until the terraces have climbed to meet it.
+    Steel is gold, granite is white. Arch, hangers and deck are one part printed
+    lying on its side: every member is then a line drawn on the bed, with nothing
+    to bridge and nothing to support. The pylons, the abutments the deck ends rest
+    on and the approach roads are built into the tile.
+
+    south_xy / north_xy are the pylon-pair centres in piece mm, `ground(x, y)` the
+    terrace height there, `deck_z` the road surface.
     """
     (ax, ay), (bx, by) = south_xy, north_xy
     D = math.hypot(bx - ax, by - ay)                      # pylon to pylon
     ux, uy = (bx - ax) / D, (by - ay) / D
     zk = k * z_exag
-    deck_t = 0.8
-    deck_b = deck_z - deck_t
+    w = 1.8                                               # the 49 m deck, to scale
+    lane = w / 2 + CLEARANCE                              # half the gap between the pylons
+    deck_b = deck_z - 0.8
     crown = shore_z + 134 * zk                            # 134 m arch crown
-    pyl_h = shore_z + 89 * zk                             # 89 m pylons
-    w = 2.2                                               # 49 m deck -> printable width
-    rib = 0.6
-    half = D / 2 - 0.55                                   # arch springs at the pylon face
-    foot = shore_z + 0.6
-    parts = []
+    face = D / 2 - 0.75                                   # inner face of the pylons
+    end = D / 2 + 1.2                                     # the deck runs out onto the abutments
 
-    end = D / 2 + REACH
-    fills = []
-    for sx, x, y in ((-1, ax, ay), (1, bx, by)):
-        d = next((d for d in np.arange(REACH, 14.0, 0.1)
-                  if ground(x + sx * ux * d, y + sx * uy * d) >= deck_z - 1e-6), REACH)
-        far = sx * (D / 2 + d + 0.6)
-        fills.append(box(min(sx * end, far), -w / 2, max(sx * end, far), w / 2))
-
-    # Arch: two flat ribs, upper chord flaring at the ends like the real truss.
-    x = np.linspace(-half, half, 61)
+    # Side view (x along the bridge, z up): deck, hangers and an arch that deepens towards its feet.
+    half = face - CLEARANCE
+    x = np.linspace(-half, half, 81)
     q = np.abs(x) / half
-    low = foot + (crown - 1.0 - foot) * (1 - q ** 2)
+    low = shore_z + 0.6 + (crown - 1.0 - shore_z - 0.6) * (1 - q ** 2)
     high = np.maximum(crown - (crown - deck_z - 1.4) * q ** 2.2, low + 0.9)
-    side = Polygon(np.vstack([np.column_stack([x, high]), np.column_stack([x, low])[::-1]]))
-    for y in (-(w - rib) / 2, (w - rib) / 2):
-        m = trimesh.creation.extrude_polygon(side, rib, engine="earcut")
-        m.apply_transform(trimesh.transformations.rotation_matrix(math.pi / 2, [1, 0, 0]))
-        m.apply_translation([0, y + rib / 2, 0])
-        parts.append(m)
-    for xb in np.linspace(-0.5 * half, 0.5 * half, 5):    # lateral bracing over the deck
-        zt = np.interp(xb, x, high)
-        parts.append(_extrude(box(xb - 0.3, -w / 2 + 0.1, xb + 0.3, w / 2 - 0.1), zt - 0.7, zt - 0.1))
+    deck = box(-end, deck_b, end, deck_z)
+    hangers = unary_union([box(xh - 0.25, deck_z - 0.1, xh + 0.25, zl + 0.2)
+                           for xh in np.linspace(-0.84 * half, 0.84 * half, 13)
+                           if (zl := np.interp(xh, x, low)) > deck_z + 0.5])
+    struts = np.linspace(-0.8 * half, 0.8 * half, 9)      # cross bracing between the two ribs
+    # The truss is deep enough near its feet to be drawn open, with members one line wide.
+    panels = []
+    for a in np.arange(0.56 * half, half - 1.3, 1.45):
+        t = np.linspace(a, a + 0.95, 6)
+        lo, hi = np.interp(t, x, low) + 0.5, np.interp(t, x, high) - 0.95
+        if (hi - lo).min() > 0.6:
+            hole = Polygon(np.vstack([np.column_stack([t, hi]), np.column_stack([t, lo])[::-1]]))
+            panels += [hole, shp_scale(hole, -1, 1, origin=(0, 0))]
+    panels = unary_union(panels)
 
-    # Hangers: slats rather than posts, because a post this small never gets drawn.
-    # They also carry the arch while it prints.
-    for xh in np.linspace(-0.78 * half, 0.78 * half, 9):
-        zl = np.interp(xh, x, low)
-        if zl > deck_z + 0.3:
-            for y in (-(w - rib) / 2, (w - rib) / 2):
-                parts.append(_extrude(box(xh - 0.45, y - rib / 2, xh + 0.45, y + rib / 2),
-                                      deck_b + 0.1, zl + 0.3))
+    def side(y):
+        """Outline at height y off the bed. A groove along the crown parts the arch into two ribs."""
+        dip = max(0.0, 0.45 - abs(y - w / 2))             # 45 degrees, so it prints without sagging
+        dip = np.where(np.min(np.abs(x[:, None] - struts), axis=1) < 0.35, 0.0, dip)
+        arch = Polygon(np.vstack([np.column_stack([x, high - dip]), np.column_stack([x, low])[::-1]])).difference(panels)
+        return unary_union([deck, arch] + ([hangers] if y < 0.55 * w else []))     # slim hangers let light through
 
-    parts.append(_extrude(box(-end, -w / 2, end, w / 2), deck_b, deck_z))
-
-    # Four granite pylons, tapering in two steps, tied under the deck.
-    feet = []
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            c = (sx * D / 2, sy * (w / 2 + 0.45))
-            base = box(c[0] - 0.75, c[1] - 0.55, c[0] + 0.75, c[1] + 0.55)
-            cap = box(c[0] - 0.6, c[1] - 0.43, c[0] + 0.6, c[1] + 0.43)
-            parts += [_extrude(base, z0, deck_z + 0.3), _extrude(cap, deck_b, pyl_h)]
-            feet.append(base)
-        tie = box(sx * D / 2 - 0.6, -w / 2 - 0.2, sx * D / 2 + 0.6, w / 2 + 0.2)
-        e = sx * (end - 0.6)
-        pier = box(e - 0.6, -w / 2, e + 0.6, w / 2)
-        for f in (tie, pier):
-            parts.append(_extrude(f, z0, deck_b + 0.1))
-            feet.append(f)
-
+    steps = [0.0, *np.arange(0.2, w + 1e-6, FINE)]
+    lying = trimesh.util.concatenate([_extrude(p, a, b) for a, b in zip(steps, steps[1:])
+                                      for p in _parts(side((a + b) / 2))])
+    stand = lying.copy()                                  # from its side onto its feet
+    stand.apply_transform(np.array([[1, 0, 0, 0], [0, 0, -1, w / 2], [0, 1, 0, 0], [0, 0, 0, 1.0]]))
     fr = _frame(((ax + bx) / 2, (ay + by) / 2), math.degrees(math.atan2(ux, uy)))
-    m = _place(trimesh.util.concatenate(parts), fr)
-    holes = unary_union([f.buffer(CLEARANCE, join_style=2) for f in feet])
-    span = box(-D / 2, -w / 2, D / 2, w / 2).buffer(0.3, join_style=2)
-    deck = box(-end, -w / 2, end, w / 2).buffer(CLEARANCE, join_style=2)
-    pockets = [(affine_transform(g, fr), z) for g, z in
-               ((holes, z0), (span, shore_z), (deck, deck_b))]
-    return Jewel("harbour_bridge", m, pockets,
-                 clear=affine_transform(unary_union([holes, span, deck, *fills]).buffer(0.5), fr),
-                 fills=[(affine_transform(f, fr), deck_z) for f in fills])
+
+    adds, clear = [], [box(-end, -lane, end, lane)]
+    for sx, px, py in ((-1, ax, ay), (1, bx, by)):
+        for sy in (-1, 1):                                # four granite pylons in two steps
+            c = (sx * D / 2, sy * (lane + 0.55))
+            adds += [(box(c[0] - 0.75, c[1] - 0.55, c[0] + 0.75, c[1] + 0.55), deck_z + 0.4),
+                     (box(c[0] - 0.6, c[1] - 0.45, c[0] + 0.6, c[1] + 0.45), shore_z + 89 * zk)]
+        a, b = sorted((sx * face, sx * (end + 0.4)))
+        adds.append((box(a, -lane, b, lane), deck_b))     # abutment under each end of the deck
+        inland = next((d for d in np.arange(2.0, 14.0, 0.1)
+                       if ground(px + sx * ux * d, py + sx * uy * d) >= deck_z - 1e-6), 2.0) + 0.6
+        a, b = sorted((sx * (end + CLEARANCE), sx * (D / 2 + inland)))
+        adds.append((box(a, -lane, b, lane), deck_z))     # road, level until the terraces meet it
+    clear = unary_union(clear + [p for p, _ in adds]).buffer(0.5)
+    rest = box(-end - CLEARANCE, -lane, end + CLEARANCE, lane)
+    return Jewel("harbour_bridge", _place(stand, fr),
+                 pockets=[(affine_transform(box(-face, -lane, face, lane), fr), shore_z),
+                          (affine_transform(rest, fr), deck_b)],
+                 clear=affine_transform(clear, fr), adds=[(affine_transform(p, fr), z) for p, z in adds], lying=lying)
 
 
 # --------------------------------------------------------------------------- #
 # Sydney Tower
 # --------------------------------------------------------------------------- #
 def sydney_tower(k, xy, z_ground, z_exag=1.6, peg=1.8):
-    """309 m tower turned as one solid of revolution on a peg."""
+    """309 m tower turned as one solid of revolution on a peg. The shaft follows the
+    waisted net of cables around the real one, which also makes it strong enough to handle."""
     H = 309 * k * z_exag
-    prof = [(0.0, -peg), (1.1, -peg), (1.1, 0.05 * H), (0.7, 0.08 * H), (0.7, 0.71 * H),
-            (1.6, 0.80 * H), (1.6, 0.86 * H), (0.55, 0.90 * H), (0.42, H), (0.0, H)]
+    prof = [(0.0, -peg), (1.1, -peg), (1.1, 0.02 * H), (0.95, 0.10 * H), (0.8, 0.40 * H), (0.95, 0.71 * H),
+            (1.6, 0.80 * H), (1.6, 0.86 * H), (0.6, 0.90 * H), (0.45, H), (0.0, H)]
     m = trimesh.creation.revolve(np.array(prof), sections=48)
     m.apply_translation([xy[0], xy[1], z_ground])
     c = Point(xy)
     return Jewel("sydney_tower", m, [(c.buffer(1.1 + CLEARANCE), z_ground - peg)],
-                 clear=c.buffer(1.7))
+                 clear=c.buffer(1.8))
 
 
-def for_plate(gems, gap=6.0):
-    """-> [(name, mesh standing on z=0)], side by side for their own print plate."""
-    out, x = [], 0.0
-    for j in gems:
-        lo, hi = j.mesh.bounds
-        m = j.mesh.copy()
-        m.apply_translation([x - lo[0], -(lo[1] + hi[1]) / 2, -lo[2]])
-        x += hi[0] - lo[0] + gap
-        out.append((j.name, m))
+# --------------------------------------------------------------------------- #
+# Print plate
+# --------------------------------------------------------------------------- #
+def cooler(x, y):
+    """-> outlines of a throwaway post, 7 mm square: a tube within a tube, for the most wall per layer."""
+    tube = lambda a: box(x + a, y + a, x + 7 - a, y + 7 - a).difference(
+        box(x + a + 0.9, y + a + 0.9, x + 6.1 - a, y + 6.1 - a))
+    return [tube(0.0), tube(1.8)]
+
+
+def for_plate(gems, copies=3, gap=7.0):
+    """-> [(name, mesh as printed)]. Three of each: small layers need company to cool, and
+    small parts get lost. A post as tall as the tallest keeps the nozzle away from the tips."""
+    out, y = [], 0.0
+    for n in range(copies):
+        x, deep = 0.0, 0.0
+        for j in gems:
+            m = (j.mesh if j.lying is None else j.lying).copy()
+            lo, hi = m.bounds
+            m.apply_translation([x - lo[0], y - lo[1], -lo[2]])
+            x, deep = x + hi[0] - lo[0] + gap, max(deep, hi[1] - lo[1])
+            out.append((f"{j.name}_{n + 1}", m))
+        y += deep + gap
+    tall = max(m.bounds[1][2] for _, m in out)
+    out.append(("cooling_post", trimesh.util.concatenate([_extrude(p, 0.0, tall) for p in cooler(x, (y - gap) / 2 - 3.5)])))
     return out

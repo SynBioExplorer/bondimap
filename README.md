@@ -121,55 +121,75 @@ about 30 seconds. It writes six Bambu Studio projects and an interactive viewer,
   are the drawing. Houses merge into rows a 0.4 mm nozzle can print, and streets and
   parks are the gaps between them.
 - **The swell** is a 12 s groundswell leaving Bondi Beach, drawn to scale: 225 m
-  between crests in deep water (8.3 mm here), less where the seabed shoals. It bends
+  between crests in deep water (8.3 mm at this scale), less where the seabed shoals. It bends
   over the surveyed seabed, around the headlands and through the Heads. Near Bondi the
   crests are tall enough to reach the white filament; further out they sink into the black.
 - **Colour follows height**, so each tile changes filament once and needs no prime tower.
-- **Landmarks** are separate gold parts that drop into pockets. They are drawn larger
-  than life so they can be printed: the Opera House at twice its size in plan.
+- **Landmarks** are separate gold parts that drop into the tile. The Harbour Bridge is
+  printed lying on its side, so every hanger is a line drawn on the bed; its granite
+  pylons are part of the white city. The Opera House is drawn at twice its size in plan.
 
 ### Print
 
 | File | What | Time | PLA |
 |---|---|---|---|
-| `strata_clips.3mf` | 16 clips, 2 spares, 2 test blocks | 0 h 28 | 10 g black |
-| `strata_r0c0.3mf` | south-west: city and bridge | 8 h 38 | 141 g black, 114 g white |
-| `strata_r0c1.3mf` | south-east: Bondi | 6 h 36 | 166 g black, 72 g white |
-| `strata_r1c0.3mf` | north-west | 9 h 22 | 135 g black, 176 g white |
-| `strata_r1c1.3mf` | north-east | 6 h 00 | 169 g black, 57 g white |
-| `strata_landmarks.3mf` | bridge, Opera House, Sydney Tower | 0 h 24 | 1.2 g gold |
+| `strata_clips.3mf` | 16 clips, 2 spares, and a joint to test | 0 h 44 | 16 g black |
+| `strata_landmarks.3mf` | bridge, Opera House, Sydney Tower, three of each | 1 h 05 | 2 g gold |
+| `strata_r0c0.3mf` | south-west: city and bridge | 8 h 48 | 142 g black, 115 g white |
+| `strata_r0c1.3mf` | south-east: Bondi | 6 h 46 | 167 g black, 73 g white |
+| `strata_r1c0.3mf` | north-west | 9 h 31 | 136 g black, 177 g white |
+| `strata_r1c1.3mf` | north-east | 6 h 09 | 170 g black, 57 g white |
 
 Times are Bambu Studio's for an X1C with a 0.4 mm nozzle (the X1E has the same bed).
-Each project carries its settings: 0.20 mm layers (0.08 mm for the landmarks), Arachne
-walls, prime tower off, PLA Matte Charcoal and Ivory White, PLA Silk+ Gold.
+Each project carries its settings: Textured PEI plate, 0.20 mm layers (0.08 mm for the
+landmarks), Arachne walls, prime tower off, PLA Matte Charcoal and Ivory White, PLA
+Silk+ Gold.
 
-1. **Print the clips first** and try one in the two test blocks. It should click and
-   leave no visible gap. If it is too tight or too loose, change `PLAY` in
-   `bondimap/fixings.py` by 0.05 and rebuild before printing the tiles.
-2. When sending a tile, turn **flow dynamics calibration off**: its test lines are drawn
-   where the tile goes. The printer's priming line also runs under one front corner and
-   leaves a small tab there. Trim it off.
+1. **Clips first, and test the joint.** Push a plain clip into both test blocks until it
+   clicks, then pull hard. It must hold, with no more than a hair of a gap. The plate also
+   has a tighter clip (one hole) and a looser one (two holes). If one of those fits
+   better, set `SLACK` in `bondimap/fixings.py` to -0.07 or 0.23, rebuild and print the
+   clips again; the tiles do not change. To open the test joint, turn a 2.5 mm flat
+   screwdriver in each of the two windows in the back of a block.
+2. **Landmarks** next. There are three of each because parts this small need company to
+   cool, and get lost.
+3. **Tiles.** Wash the plate, and leave the printer's lid or door ajar. When sending, turn
+   **flow dynamics calibration off**: its test lines are drawn where the tile goes. The
+   priming line runs under one front corner and leaves a small tab there; trim it off.
+4. **Check the first tile with a square** before printing the rest. If the corner that
+   meets the other three is out by more than 0.2 mm over 200 mm, calibrate the printer
+   first, because the error adds up in the middle of the piece.
+
+The slim post on the landmarks plate and beside the round corner of every tile gives thin
+layers time to cool. Throw it away.
 
 ### Assemble and hang
 
 ![The four tiles apart, with the clips picked out in red](docs/strata_joint.jpg)
 
 1. Lay the tiles face up on a flat table. Each joint between two tiles takes four clips.
-   Join each left tile to its right neighbour, then push the two halves together.
-   **The click is permanent**, because the joints carry weight on the wall.
-2. Fix the landmarks in their pockets with a small drop of superglue.
-3. Hang it on one nail with a head up to 9 mm wide, left standing 4 mm out of the wall.
-   The hook is a toothed slot in the back, 26 mm below the top edge and 16 mm left of
-   the middle seen from the front: that is above the centre of mass, so the piece hangs
-   straight. If the nail is slightly off, shift it along the teeth, half a degree each.
+   Join each left tile to its right neighbour, then push the two halves together. Press on
+   the black rim only; the towers are fragile.
+2. Set the landmarks with a small drop of superglue. The bridge goes between the white
+   pylons, with the ends of its deck on the abutments.
+3. From here on keep the piece upright and carry it by its lower edge. Do not lay it on its
+   face or lift it flat by two edges.
+4. Hang it on one nail with a flat head up to 9 mm wide, left standing 4 mm out of the
+   wall. The hook is sunk into the back, 26 mm below the top edge and 16 mm left of the
+   middle seen from the front. That is above the centre of mass, so the piece hangs
+   straight; its teeth trim the level, half a degree each.
 
-The finished piece weighs about 1 kg.
+![The hook in the back, cut from the side and seen from behind](docs/strata_hook.svg)
+
+The finished piece weighs about 1 kg. Keep it out of direct sun: PLA goes soft from about
+55 °C, and a black panel gets there sooner than the room does. Should a tile ever have to
+come off, the windows in the back give access to the arms of every clip.
 
 ## What it produces
 
 - **Size**: `model.size_mm` across (default 500 mm), split into
   `tiling.rows × tiling.cols` tiles (default 2×2 → four 250 mm tiles). Bambu
-  Studio refuses a plain 250 mm square on X1 printers, because its corner reaches the
+  Studio refuses a plain 250 mm square on X1 and P1 printers, because its corner reaches the
   18 × 28 mm no-print zone at the front left; the Strata tiles have a rounded outer
   corner for that reason. The black **frame** is added only on the outer edges of the
   assembled piece; interior tile edges are flush butt joints. Each tile's `.3mf`
@@ -191,7 +211,8 @@ The finished piece weighs about 1 kg.
 
 ## Printing workflow (Bambu Studio / OrcaSlicer)
 
-1. Import all tile `.3mf` files (drag in one at a time; each tile prints
+1. Import all tile `.3mf` files (not on X1 and P1 printers, see the note on tile size
+   above; drag in one at a time; each tile prints
    separately on the 256 mm plate and now imports centred on it).
 2. Each tile shows up to 7 objects with the colours from `config.json`. Assign
    an AMS filament slot to each colour (Objects/Filament panel). The geometry
@@ -256,7 +277,7 @@ bondimap/
   strata.py          # art edition: terraces, city, caption, tiles
   waves.py           # art edition: swell from Bondi over the surveyed seabed
   jewels.py          # art edition: landmarks as separate parts, and their pockets
-  fixings.py         # art edition: snap clips and the nail hook
+  fixings.py         # art edition: snap clips and the nail hook, and how loosely clips fit
   viewer.py, .html   # art edition: interactive viewer of the exact print geometry
   presets/           # Bambu Studio settings written into the art edition's projects
 ```

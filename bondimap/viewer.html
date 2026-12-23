@@ -11,7 +11,7 @@
   #bar{position:fixed;left:20px;bottom:18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;
     padding:5px;border-radius:7px;background:#f4f2eee6}
   #bar div{display:flex;gap:2px}
-  #bar[hidden]{display:none}
+  #bar[hidden],#bar div[hidden]{display:none}
   button{all:unset;cursor:pointer;padding:6px 10px;border-radius:4px;color:#3b3a38}
   button:hover{background:#0000000f}
   button[aria-pressed=true]{background:#1c1c1b;color:#fff}
@@ -23,6 +23,7 @@
 <canvas id="c"></canvas>
 <div id="load">Unpacking the model</div>
 <div id="bar" hidden>
+  <div id="versions" role="group" aria-label="Version"></div>
   <div id="views" role="group" aria-label="View"></div>
   <div id="palettes" role="group" aria-label="Filament palette"></div>
   <div><button id="tiles" aria-pressed="false">Separate tiles</button></div>
@@ -38,6 +39,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const INDEX = __INDEX__, COLORS = __COLORS__, UNIT = __UNIT__;
 const FULL = 500, SAMPLES = 320;
+let n = 0;                                    // light samples gathered so far
 const PALETTES = {
   'Black': COLORS,
   'Navy':  {...COLORS, sea: '#042F56'},
@@ -49,6 +51,7 @@ const VIEWS = {
   'Bondi':   [455, -30, 75, 372, 92,4, 36],
   'Harbour': [172, 268, 36, 121,230,7, 30],
   'City':    [ 60, 120, 62, 131,222,6, 30],
+  'Sea life': [482, 128, 92, 446,238,5, 40],
 };
 
 // ---- geometry ----------------------------------------------------------------
@@ -68,7 +71,7 @@ function unpack(at, n, out, scale) {          // byte planes -> deltas -> values
   return out;
 }
 
-const scene = new THREE.Scene(), tiles = {}, materials = {};
+const scene = new THREE.Scene(), versions = {}, tiles = {}, materials = {};
 for (const g of INDEX) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(unpack(g.at, g.nv, new Float32Array(3*g.nv), 1/UNIT), 3));
@@ -80,8 +83,10 @@ for (const g of INDEX) {
     shadowSide: THREE.BackSide, roughness: gold ? .42 : .9, metalness: gold ? .55 : 0});
   const m = new THREE.Mesh(geo, materials[key]);
   m.castShadow = m.receiveShadow = true;
-  (tiles[g.tile] ??= scene.add(new THREE.Group()).children.at(-1)).add(m);
+  const version = versions[g.version] ??= scene.add(new THREE.Group()).children.at(-1);
+  (tiles[g.version + ' ' + g.tile] ??= version.add(new THREE.Group()).children.at(-1)).add(m);
 }
+function version(name) { for (const k in versions) versions[k].visible = k === name; n = 0; }
 
 // The hairline between two tiles looks into the dark, not through to the table.
 const seams = scene.add(new THREE.Group()).children.at(-1);
@@ -110,7 +115,7 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMa
 renderer.autoClear = false;
 const camera = new THREE.PerspectiveCamera(32, 1, 1, 9000); camera.up.set(0, 0, 1);
 const controls = new OrbitControls(camera, canvas);
-Object.assign(controls, {enableDamping: true, maxPolarAngle: 1.5, minDistance: 25, maxDistance: 2500});
+Object.assign(controls, {enableDamping: true, maxPolarAngle: 1.5, minDistance: 12, maxDistance: 2500});
 
 // ---- accumulation --------------------------------------------------------------
 const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), flat = new THREE.Camera();
@@ -122,7 +127,7 @@ const add = pass('uniform sampler2D t;varying vec2 u;void main(){gl_FragColor=ve
 const show = pass(`uniform sampler2D t;uniform float n;varying vec2 u;
   void main(){vec3 c=texture2D(t,u).rgb/n*1.02; c=c*(1.+c*.12)/(1.+c*.42)*1.22;
   c=mix(12.92*c,1.055*pow(max(c,0.),vec3(1./2.4))-.055,step(.0031308,c)); gl_FragColor=vec4(c,1.);}`, {t: {}, n: {value: 1}});
-let frame, sum, n = 0, aperture = 0;
+let frame, sum, aperture = 0;
 const draw = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); renderer.render(quad, flat); };
 
 function resize(w = innerWidth, h = innerHeight, ratio = Math.min(devicePixelRatio, 2)) {
@@ -199,11 +204,13 @@ function choices(id, options, pick) {
   pick(Object.values(options)[0]);
 }
 function separate(gap) {
-  for (const k in tiles) { const m = k.match(/r(\d)c(\d)/); if (m) tiles[k].position.set((m[2]*2-1)*gap, (m[1]*2-1)*gap, 0); }
+  for (const k in tiles) { const m = k.match(/r(\d)c(\d)$/); if (m) tiles[k].position.set((m[2]*2-1)*gap, (m[1]*2-1)*gap, 0); }
   seams.visible = !gap; n = 0;
 }
 resize();
 choices('views', VIEWS, look); choices('palettes', PALETTES, paint);
+choices('versions', Object.fromEntries(Object.keys(versions).map(k => [k[0].toUpperCase() + k.slice(1), k])), version);
+document.getElementById('versions').hidden = Object.keys(versions).length < 2;
 document.getElementById('tiles').onclick = e => {
   const on = e.target.getAttribute('aria-pressed') !== 'true'; e.target.setAttribute('aria-pressed', on); separate(on ? 9 : 0); };
 document.getElementById('load').remove(); document.getElementById('bar').hidden = false;
@@ -218,7 +225,7 @@ window.still = async (v, {w = 1600, h = 1100, samples = 200, lens = 0} = {}) => 
   while (n < samples) { sample(); if (n % 16 === 0) await new Promise(r => setTimeout(r)); }
   present(); aperture = 0; return `${n} samples in ${((performance.now() - t)/1000).toFixed(1)} s`;
 };
-Object.assign(window, {paint: k => paint(PALETTES[k]), separate, ready: true});
+Object.assign(window, {paint: k => paint(PALETTES[k]), separate, version, ready: true});
 </script>
 </body>
 </html>

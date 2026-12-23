@@ -9,6 +9,7 @@ colours are guaranteed to survive, unlike trimesh's generic 3MF export.
 from __future__ import annotations
 
 import json
+import math
 import zipfile
 from pathlib import Path
 
@@ -83,48 +84,62 @@ def write_3mf(path, named_meshes: dict, colors: dict):
     print(f"  wrote {path.name}  ({len(items)} objects, {tris:,} triangles)")
 
 
-def write_project(path, parts: dict, preset: str, colors: list, at=(0.0, 0.0), **changes):
-    """Write a Bambu Studio project that opens ready to slice.
+def write_project(path, plates: list, preset: str, colors: list):
+    """Write one Bambu Studio project with a plate per entry, ready to slice.
 
-    parts: {name: (trimesh, filament number)}, kept together as one object and
-    shifted by `at` on the plate. preset: a settings export in presets/ (printer,
-    process and one filament per entry of `colors`, with colours filled in here);
-    `changes` are process settings that differ for this one plate.
+    plates: [(title, {part name: (trimesh, filament number)}, (x, y) on the bed, {setting: value},
+    [(from z, to z, {setting: value})])], the last one optional. The parts of a plate form one
+    object, so they keep their places, and the settings apply to that object, or to those
+    heights, alone. preset: a settings export in presets/, holding the printer, the process
+    and one filament per entry of `colors`.
     """
     settings = json.loads(Path(__file__).with_name("presets").joinpath(f"{preset}.json").read_text())
-    settings.update(changes, filament_colour=colors)
-    settings["different_settings_to_system"][0] = ";".join(
-        sorted({*settings["different_settings_to_system"][0].split(";"), *changes} - {""}))
-    whole = len(parts) + 1
-    meshes = "".join(f'<object id="{i}" type="model">{_mesh_xml(m)}</object>'
-                     for i, (m, _) in enumerate(parts.values(), 1))
-    model = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<model unit="millimeter" xml:lang="en-US" '
-        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
-        'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">'
-        f'<metadata name="Application">BambuStudio-{settings["version"]}</metadata>'
-        '<metadata name="BambuStudio:3mfVersion">1</metadata>'
-        f'<resources>{meshes}<object id="{whole}" type="model"><components>'
-        + "".join(f'<component objectid="{i}"/>' for i in range(1, whole)) +
-        f'</components></object></resources><build><item objectid="{whole}" '
-        f'transform="1 0 0 0 1 0 0 0 1 {at[0]} {at[1]} 0" printable="1"/></build></model>'
-    )
+    settings["filament_colour"] = colors
+    pitch = 1.2 * float(settings["printable_area"][2].split("x")[0])       # how Bambu Studio lays out its plates:
+    across = math.ceil(math.sqrt(len(plates)))                             # in a square, a fifth of a bed apart
     meta = '<metadata key="{}" value="{}"/>'.format
-    config = (
-        f'<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="{whole}">'
-        + meta("name", Path(path).stem) + meta("extruder", 1)
-        + "".join(f'<part id="{i}" subtype="normal_part">{meta("name", name)}{meta("extruder", filament)}</part>'
-                  for i, (name, (_, filament)) in enumerate(parts.items(), 1))
-        + f'</object><plate>{meta("plater_id", 1)}<model_instance>{meta("object_id", whole)}'
-        f'{meta("instance_id", 0)}</model_instance></plate></config>'
-    )
+
+    items, objects, layout, heights, last = [], [], [], [], 0
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", _CONTENT_TYPES)
         z.writestr("_rels/.rels", _RELS)
-        z.writestr("3D/3dmodel.model", model)
-        z.writestr("Metadata/model_settings.config", config)
+        with z.open("3D/3dmodel.model", "w", force_zip64=True) as f:
+            f.write((
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<model unit="millimeter" xml:lang="en-US" '
+                'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+                'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">'
+                f'<metadata name="Application">BambuStudio-{settings["version"]}</metadata>'
+                '<metadata name="BambuStudio:3mfVersion">1</metadata><resources>').encode())
+            for n, (title, parts, (x, y), changes, *ranges) in enumerate(plates):
+                ids = range(last + 1, last + 1 + len(parts))
+                last = whole = ids[-1] + 1
+                for i, (mesh, _) in zip(ids, parts.values()):
+                    f.write(f'<object id="{i}" type="model">{_mesh_xml(mesh)}</object>'.encode())
+                f.write((f'<object id="{whole}" type="model"><components>'
+                         + "".join(f'<component objectid="{i}"/>' for i in ids)
+                         + "</components></object>").encode())
+                items.append(f'<item objectid="{whole}" transform="1 0 0 0 1 0 0 0 1 '
+                             f'{x + n % across * pitch:.3f} {y - n // across * pitch:.3f} 0" printable="1"/>')
+                objects.append(
+                    f'<object id="{whole}">' + meta("name", title) + meta("extruder", 1)
+                    + "".join(meta(k, v) for k, v in changes.items())
+                    + "".join(f'<part id="{i}" subtype="normal_part">{meta("name", name)}{meta("extruder", filament)}</part>'
+                              for i, (name, (_, filament)) in zip(ids, parts.items())) + "</object>")
+                layout.append(f'<plate>{meta("plater_id", n + 1)}{meta("plater_name", title)}<model_instance>'
+                              f'{meta("object_id", whole)}{meta("instance_id", 0)}</model_instance></plate>')
+                heights += [f'<object id="{n + 1}">' + "".join(
+                    f'<range min_z="{a}" max_z="{b}"><option opt_key="extruder">0</option>'
+                    + "".join(f'<option opt_key="{k}">{v}</option>' for k, v in values.items()) + "</range>"
+                    for a, b, values in ranges[0]) + "</object>"] if ranges else []
+            f.write(f'</resources><build>{"".join(items)}</build></model>'.encode())
+        z.writestr("Metadata/model_settings.config", '<?xml version="1.0" encoding="UTF-8"?>\n<config>'
+                   + "".join(objects + layout) + "</config>")
         z.writestr("Metadata/project_settings.config", json.dumps(settings, indent=1))
-    print(f"  wrote {path.name}  ({len(parts)} parts, {sum(len(m.faces) for m, _ in parts.values()):,} triangles)")
+        if heights:
+            z.writestr("Metadata/layer_config_ranges.xml",
+                       f'<?xml version="1.0" encoding="utf-8"?>\n<objects>{"".join(heights)}</objects>')
+    total = sum(len(m.faces) for _, parts, *_ in plates for m, _ in parts.values())
+    print(f"  wrote {path.name}  ({len(plates)} plates, {total:,} triangles)")

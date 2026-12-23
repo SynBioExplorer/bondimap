@@ -1,12 +1,15 @@
 """What holds the piece together and on the wall: snap clips and a hook for one nail.
 
-A clip is a flat H with four springy arms. It lies inside the black base, in slots
-cut into the seam faces, so nothing shows and no tile grows past the print bed. A
-post with an arrow head stands in every slot; the arms spread over the head and snap
-in behind it. A pull on the joint draws the hooks inwards, onto the post, so the
-hold does not hang on friction, and the slope of the hooks takes up the play.
-Windows in the back give access to the arms, should a tile ever have to come off.
-Clips are printed lying down, so the arms bend along their layers.
+A clip is a flat part that lies inside the black base, in slots cut into the seam
+faces, so nothing shows and no tile grows past the print bed. Its two jobs are kept
+apart. Stiff cheeks fit the slot snugly and stop the tiles sliding along the seam:
+on the wall, the clips of the upright seam carry the weight of the right half. Springy
+arms spread over the arrow head of a post in the slot and hook in behind it, which
+keeps the tiles from coming apart. Clips are printed lying down, so the arms bend
+along their layers and not across them.
+
+How far a hook has to reach depends on how fat a printer prints, more than any one
+clip can take up. So clips come in SIZES, to be tried in a test joint.
 
 The hook is a slot in the back with a toothed upper edge that sits on the nail,
 in front of a chamber for the nail head. It is placed over the centre of mass, so
@@ -28,19 +31,20 @@ FLOOR, ROOF = 0.8, 3.4             # the slot, mm above the back
 THICK = 2.4                        # the clip
 
 NECK, HEAD = 1.1, 2.6              # half widths of the post and of its arrow head
-CATCH = 19.5                       # mm from the seam to the back of the head
-ARM = 1.8
+CATCH = 21.5                       # mm from the seam to the back of the head
+ARM = 2.2
 PLAY = 0.15                        # sideways, between arm and head and between hook and neck
-SLOPE = math.tan(math.radians(75))  # of the faces that meet
-LEAD = math.tan(math.radians(30))  # of the faces that spread the arms
-SLACK = 0.08                       # mm a hook can still travel once two tiles touch. Clips only, so if they do
-                                   # not click, or leave a gap, change this and reprint them, not the tiles
+SLOPE = math.tan(math.radians(87))  # of the faces that meet: nearly square, so a pull hardly spreads the arms
+LEAD = math.tan(math.radians(30))  # of the faces that do spread them, on the way in
+CHEEK, GUIDE = 1.3, 6.5            # thickness, and reach past the seam; drawn without play, they give a little
+SIZES = (-0.08, 0.0, 0.08, 0.16, 0.24, 0.32)    # mm between hook and head once two tiles touch, as drawn
 
-HOOK = (233.7, 474.0)              # tooth line, above the centre of mass (from the sliced tiles, 15% infill)
+HOOK = (233.7, 472.0)              # tooth line, above the centre of mass (from the sliced tiles, 15% infill)
 LIP, CHAMBER = 1.8, 4.8            # mm above the back: the lip on the nail, then room for its head
 
 _INNER, _TIP = HEAD + PLAY, NECK + PLAY     # half widths of the clip: inside the arms, and between the hooks
 _OUTER = _INNER + ARM
+_ROOM = _OUTER + 1.4 * (HEAD - _TIP) + 0.35                 # half width of the slot: a spread arm swings free
 
 
 def _both(half):
@@ -48,36 +52,29 @@ def _both(half):
     return unary_union([half, scale(half, 1, -1, origin=(0, 0))])
 
 
-def clip(slack=SLACK, holes=0):
-    """Outline of one clip, lying along x and centred on the seam. `holes` mark a test clip."""
-    back = CATCH - SEAM - PLAY / SLOPE + slack                  # hook face where it leaves the arm
+def clip(size=3):
+    """Outline of one clip, lying along x and centred on the seam."""
+    back = CATCH - SEAM - PLAY / SLOPE + SIZES[size - 1]        # hook face where it leaves the arm
     deep = back + (_INNER - _TIP) / SLOPE
     end = deep + 0.5 + (_INNER - _TIP) / LEAD
-    gap = box(1.5, -_INNER, end + 5, _INNER).buffer(-1).buffer(1)              # rounded roots do not crack
-    hooks = _both(Polygon([(back, _INNER + 0.1), (back, _INNER), (deep, _TIP), (deep + 0.5, _TIP),
-                           (end, _INNER), (end, _INNER + 0.1)]))
-    half = unary_union([box(0, -_OUTER, end, _OUTER).difference(gap), hooks])
-    whole = unary_union([half, scale(half, -1, 1, origin=(0, 0))]).buffer(0)
-    # A nick in each flank: the slicer starts its walls in a sharp corner, better here than on a hook.
-    nick = _both(Polygon([(-0.4, _OUTER + 0.1), (0, _OUTER - 0.4), (0.4, _OUTER + 0.1)]))
-    dots = unary_union([Point(0, 1.6 * i - 0.8 * (holes - 1)).buffer(0.45) for i in range(holes)])
-    return whole.difference(nick).difference(dots)
+    side = _ROOM
+    arm = Polygon([(0, 0), (1.5, 0), (1.5, _INNER), (back, _INNER), (deep, _TIP), (deep + 0.5, _TIP),
+                   (end, _INNER), (end, _OUTER), (1.5, _OUTER), (1.5, side - CHEEK), (0, side - CHEEK)])
+    arm = arm.buffer(0.6).buffer(-0.6)                          # rounded roots do not crack
+    # The bump sits in the chamfered mouth of the slots. The slicer starts its walls there, not on a cheek or hook.
+    cheek = Polygon([(0, side - CHEEK), (GUIDE, side - CHEEK), (GUIDE, side - 0.5), (GUIDE - 1.0, side),
+                     (0.4, side), (0, side + 0.35)])
+    half = _both(unary_union([arm, cheek]))
+    return unary_union([half, scale(half, -1, 1, origin=(0, 0))]).buffer(0)
 
 
 def slot():
     """Outline of the slot one end goes into, with its post; the seam is at x = 0."""
-    room, deep = _OUTER + (HEAD - _TIP) + 0.3, clip().bounds[2] + 0.7
-    hole = _both(Polygon([(-0.1, 0), (-0.1, room + 0.6), (0, room + 0.5), (0.5, room), (deep, room), (deep, 0)]))
-    post = _both(Polygon([(2.6, 0), (2.6, NECK), (CATCH - 0.6 - (HEAD - NECK) / LEAD, NECK), (CATCH - 0.6, HEAD),
+    deep = clip(len(SIZES)).bounds[2] + 0.7
+    hole = _both(Polygon([(-0.1, 0), (-0.1, _ROOM + 0.6), (0, _ROOM + 0.5), (0.5, _ROOM), (deep, _ROOM), (deep, 0)]))
+    post = _both(Polygon([(2.4, 0), (2.4, NECK), (CATCH - 0.6 - (HEAD - NECK) / LEAD, NECK), (CATCH - 0.6, HEAD),
                           (CATCH, HEAD), (CATCH + (HEAD - NECK) / SLOPE, NECK), (deep + 1, NECK), (deep + 1, 0)]))
     return hole.difference(post)
-
-
-def window():
-    """Openings through the back beside each post, wide enough to turn a 2.5 mm screwdriver
-    and push an arm clear of the head."""
-    deep = clip().bounds[2] + 0.7
-    return _both(box(deep - 3.3, NECK, deep, _INNER + 1.25))
 
 
 def _along(shape, full):
@@ -102,20 +99,34 @@ def hook():
 
 def cuts(full):
     """-> [(hole, z0, z1)]: everything the black base has to leave out."""
-    return [(seams(full).buffer(SETBACK, cap_style="flat"), 0.0, 0.4), (_along(window(), full), 0.0, FLOOR),
-            (_along(slot(), full), FLOOR, ROOF), *hook()]
+    return [(seams(full).buffer(SETBACK, cap_style="flat"), 0.0, 0.4), (_along(slot(), full), FLOOR, ROOF), *hook()]
 
 
-def plate(height, spares=2):
-    """-> [(polygon, z0, z1)]: the clips, and a joint to try first: two blocks with a slot each,
-    and two more clips, tighter (one hole) and looser (two holes)."""
-    kinds = [(SLACK, 0)] * (4 * len(AT) + spares) + [(SLACK - 0.15, 1), (SLACK + 0.15, 2)]
-    out = [(translate(clip(s, h), 25 + 50 * (i // 10), 6 + 11.5 * (i % 10)), 0.0, THICK) for i, (s, h) in enumerate(kinds)]
+def _marked(size, x, y):
+    """-> [(polygon, z0, z1)]: one clip, its size shown like on a die. The middle stays two layers
+    lower, because the roof of the slot sags most over its mouth."""
+    spots = {1: [(0, 0)], 2: [(-1, -1), (1, 1)], 3: [(-1, -1), (0, 0), (1, 1)], 4: [(a, b) for a in (-1, 1) for b in (-1, 1)]}
+    spots[5], spots[6] = spots[4] + [(0, 0)], spots[4] + [(-1, 0), (1, 0)]
+    pips = unary_union([Point(0.75 * a, 1.6 * b).buffer(0.42) for a, b in spots[size]])
+    whole = clip(size)
+    return [(translate(g, x, y), a, b) for g, a, b in ((whole, 0.0, 1.2), (whole.difference(pips), 1.2, THICK - 0.4),
+                                                       (whole.difference(box(-1.8, -_INNER, 1.8, _INNER)), THICK - 0.4, THICK))]
+
+
+def clip_plate(size, spares=2):
+    """Clips of one size for the whole piece."""
+    n = 4 * len(AT) + spares
+    return [part for i in range(n) for part in _marked(size, 26 + 53 * (i % 2), 8 + 16.5 * (i // 2))]
+
+
+def test_plate(height):
+    """Two blocks that join like two tiles, open above the hooks to watch and release them, and a clip of each size."""
+    out = [part for i in range(len(SIZES)) for part in _marked(i + 1, 26 + 53 * (i % 2), 8 + 16.5 * (i // 2))]
+    deep = clip(len(SIZES)).bounds[2] + 0.7
+    block, view = box(SEAM, -12, deep + 2.5, 12), box(CATCH - 1.5, -_ROOM, deep, _ROOM)
     for side in (1, -1):
         def put(g):
-            return translate(scale(g, side, 1, origin=(0, 0)), 134 + side * 3, 14)
-        block = box(SEAM, -10, 30, 10)
-        out += [(put(block.difference(box(0, -10, SETBACK, 10)).difference(window())), 0.0, 0.4),
-                (put(block.difference(window())), 0.4, FLOOR),
-                (put(block.difference(slot())), FLOOR, ROOF), (put(block), ROOF, height)]
+            return translate(scale(g, side, 1, origin=(0, 0)), 52.5 + side * 4, 72)
+        out += [(put(block.difference(box(0, -12, SETBACK, 12))), 0.0, 0.4), (put(block), 0.4, FLOOR),
+                (put(block.difference(slot())), FLOOR, ROOF), (put(block.difference(view)), ROOF, height)]
     return out

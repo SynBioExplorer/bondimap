@@ -108,29 +108,34 @@ def phase(cfg, bed, land, margin, full):
     return ax, out[tuple(distance_transform_edt(~wet, return_distances=False, return_indices=True))]
 
 
-def crests(ax, count_, sea, sheet, layer, black):
+def filled(lines, low, high=1e6):
+    """The area between two levels of a contourpy generator (outer rings with holes)."""
+    pts, offs = lines.filled(low, high)
+    return unary_union([Polygon(p[o[0]:o[1]], [p[a:b] for a, b in zip(o[1:-1], o[2:])]).buffer(0)
+                        for p, o in zip(pts, offs)])
+
+
+def crests(ax, count_, sea, sheet, layer, black, white):
     """-> [(polygon, z0, z1)] above still water: each crest a stack of ever narrower layers,
-    white from layer `black` up."""
+    `black` of them below the filament change and at least `white` above it."""
     lines = contourpy.contour_generator(ax, ax, count_, fill_type="OuterOffset")
 
     def cut(job):
         at, half, j = job
-        pts, offs = lines.filled(at - half, at + half)
-        g = unary_union([Polygon(p[o[0]:o[1]], [p[a:b] for a, b in zip(o[1:-1], o[2:])]).buffer(0)
-                         for p, o in zip(pts, offs)])
+        g = filled(lines, at - half, at + half)
         # Every layer stops a little shorter of the frame, and nothing thinner than a line survives.
-        g = g.intersection(sea).intersection(sheet.buffer(-0.8 * j)).buffer(-0.21).buffer(0.21).simplify(0.01)
+        g = g.intersection(sea).intersection(sheet.buffer(-4 * j * layer)).buffer(-0.21).buffer(0.21).simplify(0.015)
         return [(p, round(j * layer, 3), round((j + 1) * layer, 3)) for p in _poly_parts(g) if p.area > 0.8]
 
     jobs = []
     for n in count(1):
         high = CREST * math.exp(-n / FADE)
-        if round(high / layer) == 0:
+        if high < 0.1:
             break
         # Sharp crests and long flat troughs, like the real thing: height falls off as cos^4.
         half = [math.acos(((j + 0.5) * layer / high) ** 0.25) / math.pi for j in range(round(high / layer))]
-        if len(half) > black:                               # white needs three layers to hide the black below
-            half += half[-1:] * (black + 3 - len(half))
+        if len(half) > black:                               # thinner white would let the black through
+            half[black:] = half[black:black + 1] * white
         jobs += [(n - 0.4, h, j) for j, h in enumerate(half)]
     with ThreadPoolExecutor() as pool:
         return [s for part in pool.map(cut, jobs) for s in part]

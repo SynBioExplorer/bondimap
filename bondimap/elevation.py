@@ -62,6 +62,8 @@ def _fetch_tile(z, x, y, primary_url, fallback_url, cache):
             if elev.shape[0] != TILE:  # AWS PNG is 256 -> upsample to the mosaic grid
                 img = img.resize((TILE, TILE), Image.BILINEAR)
                 elev = _decode_terrarium(img)
+            if trouble:
+                print(f"  terrain tile {z}/{x}/{y} taken from the fallback source ({str(trouble)[:80]})")
             return x, y, elev
         except Exception as exc:
             trouble = exc

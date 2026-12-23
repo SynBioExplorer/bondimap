@@ -20,17 +20,17 @@ def _pack(a):
     return d.astype("<i4").T.copy().view(np.uint8).reshape(a.shape[1], -1, 4).transpose(0, 2, 1).tobytes()
 
 
-def write(path, groups, colors):
-    """groups: [(tile label, part name, vertices in piece mm, faces)]. The flat
+def write(path, versions, colors):
+    """versions: {name: [(tile label, part name, vertices in piece mm, faces)]}. The flat
     undersides of the stacked layers are never seen, so the tiles leave them out."""
     blob, index, at = [], [], 0
-    for tile, name, v, f in groups:
+    for version, tile, name, v, f in ((k, *g) for k, groups in versions.items() for g in groups):
         v, f = np.asarray(v, float), np.asarray(f)
         if name in TONES:
             e1, e2 = v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]
             f = f[e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0] > -1e-9]
         pos, idx = _pack(np.round(v * UNIT)), _pack(f)
-        index.append({"tile": tile, "name": name, "at": at, "nv": len(v), "nf": len(f)})
+        index.append({"version": version, "tile": tile, "name": name, "at": at, "nv": len(v), "nf": len(f)})
         blob += [pos, idx]
         at += len(pos) + len(idx)
     data = base64.b64encode(gzip.compress(b"".join(blob), 6)).decode()

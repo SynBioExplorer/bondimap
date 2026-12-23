@@ -152,6 +152,24 @@ def fetch_buildings(cfg: Config):
     return out
 
 
+def fetch_parts(cfg: Config):
+    """-> list of (polygon_model_mm, height_m or None): the separately mapped podiums,
+    setbacks and tops that some buildings consist of."""
+    con = _connect(cfg)
+    sql = f"""
+        SELECT ST_AsWKB(geometry) AS wkb, height, num_floors
+        FROM read_parquet('{_path(cfg, "buildings", "building_part")}',
+                          filename=true, hive_partitioning=1)
+        WHERE {_bbox_where(cfg)} AND NOT coalesce(is_underground, false)
+    """
+    rows = _load_rows(con, sql, cfg, ["height", "num_floors"])
+    con.close()
+    out = [(_slim(p), h or (float(floors) * 3.2 if floors else None))
+           for geom, h, floors in rows for p in _polys(geom)]
+    print(f"Overture  : {len(out)} building part(s)")
+    return out
+
+
 def fetch_roads(cfg: Config):
     """-> list of (linestring_model_mm, class_str)."""
     con = _connect(cfg)

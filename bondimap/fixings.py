@@ -68,7 +68,8 @@ def clip(size=3):
                       (a - 0.6, low), (-1, low)])
     half = arm.buffer(0.6).buffer(-0.6).union(finger)
     half = half.buffer(0.4).buffer(-0.4)                        # rounded roots do not crack
-    # The bump sits in the chamfered mouth of the slots. The slicer starts its walls there, not on a pad or hook.
+    # The bump sits in the chamfered mouth of the slots. The slicer starts its walls there, not on a pad or hook
+    # (but for the top two layers, where the lowered middle leaves half the clip without a bump).
     half = _both(half.intersection(box(-0.1, -9, 99, 99)).union(
         Polygon([(-0.5, low), (0, low - 0.1), (0.5, low), (0, side + 0.25)])))
     return unary_union([half, scale(half, -1, 1, origin=(0, 0))]).buffer(0)
@@ -116,7 +117,7 @@ def _marked(size, x, y):
     pips = unary_union([Point(0.75 * a, 1.6 * b).buffer(0.42) for a, b in spots[size]])
     whole = clip(size)
     return [(translate(g, x, y), a, b) for g, a, b in ((whole, 0.0, 1.2), (whole.difference(pips), 1.2, THICK - 0.4),
-                                                       (whole.difference(box(-3, -_OUTER - 0.1, 3, _OUTER + 0.1)), THICK - 0.4, THICK))]
+                                                       (whole.difference(box(-3, -4.2, 3, 4.2)), THICK - 0.4, THICK))]
 
 
 def clip_plate(size, spares=2):

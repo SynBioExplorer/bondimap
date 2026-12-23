@@ -158,15 +158,15 @@ The project has twelve plates:
 | Plate | What | Time | PLA |
 |---|---|---|---|
 | 1 | a joint to test, with a clip of every size | 0 h 31 | 10 g black |
-| 2 to 7 | the clips for the whole piece and 2 spares, in sizes 1 to 6; **print only one of these** | 0 h 52 | 15 g black |
+| 2 to 7 | the clips for the whole piece and 2 spares, in sizes 1 to 6; **print only one of these** | 0 h 53 | 15 g black |
 | 8 | bridge, Opera House, Sydney Tower, three of each | 1 h 04 | 2 g gold |
 | 9 to 12 | the tiles: south-west, south-east, north-west, north-east | see below | |
 
 | Tile | sculpted | stacked | detailed | PLA |
 |---|---|---|---|---|
 | 9 south-west: city and bridge | 18 h 02 | 18 h 03 | 19 h 20 | 144 g black, 128 g white |
-| 10 south-east: Bondi | 12 h 21 | 12 h 18 | 13 h 12 | 171 g black, 82 g white |
-| 11 north-west | 19 h 23 | 19 h 23 | 20 h 56 | 137 g black, 193 g white |
+| 10 south-east: Bondi | 12 h 22 | 12 h 18 | 13 h 12 | 171 g black, 82 g white |
+| 11 north-west | 19 h 22 | 19 h 23 | 20 h 56 | 137 g black, 193 g white |
 | 12 north-east | 10 h 37 | 10 h 30 | 11 h 08 | 173 g black, 64 g white |
 | **All four** | **60 h** | **60 h** | **65 h** | 1092 g |
 
@@ -183,8 +183,9 @@ does; visible surfaces use the speeds of Bambu's 0.08 mm High Quality profile.
    - Push the joint together on a kitchen scale. If one clip needs more than 2 kg, the last
      joint, which closes eight at once, is out of reach by hand. Set *X-Y contour
      compensation* to -0.05 mm for the clips and try again.
-   - Pull the blocks apart firmly, with about 3 kg, and push them sideways along the joint.
-     Neither should move them by more than a hair.
+   - Pull the blocks apart firmly, with about 3 kg: they must hold, with no more than a hair
+     of a gap. Then push them lightly sideways along the joint, with about 100 g. A give of
+     0.3 mm is fine; under a firm push the clip's springy fingers flex up to half a millimetre.
    - If a clip scrapes, pick loose strings off the ceiling of the slot.
    - To take the joint apart, spread both arms at one end together, through the window in the
      block, with circlip pliers or two small screwdrivers.
@@ -194,10 +195,12 @@ does; visible surfaces use the speeds of Bambu's 0.08 mm High Quality profile.
 4. **Tiles.** Wash the plate, and leave the printer's lid or door ajar. When sending, turn
    **flow dynamics calibration off**: its test lines are drawn where the tile goes. The
    priming line runs under one front corner and leaves a small tab there; trim it off.
-5. **Check the first tile** before printing the rest. It should lie flat on a table; a corner
+5. **Check the first tile** before going on. It should lie flat on a table; a corner
    that lifts means a cleaner plate or less draught. Then check it with a square: if the
    corner that meets the other three is out by more than 0.2 mm over 200 mm, calibrate the
    printer first, because the error adds up in the middle of the piece.
+6. **Then its neighbour.** Print plates 9 and 10 first and join them before starting the other
+   two. It is the first time four clips close together, and they stay together anyway.
 
 The slim post on the landmarks plate and beside the round corner of every tile gives thin
 layers time to cool. Throw it away.

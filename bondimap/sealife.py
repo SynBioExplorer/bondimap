@@ -148,7 +148,7 @@ def _stacked(water, swap, layer, cover):
             out.append((False, blade, water, swap))
         out.append((True, blade, swap + 2 * n * layer, swap + 2 * (n + 1) * layer))
     man, head, board = local(man), local(head), local(board)
-    white(local(jaws), [local(jaws.intersection(skull.buffer(-.45 * n))) for n in range(1, 7)])
+    white(local(jaws), [local(jaws.difference(throat).intersection(skull.buffer(-.45 * n))) for n in range(1, 7)])
     white(man.union(head), [man.union(head)] * 3 + [head, head.buffer(-.12), head.buffer(-.24)])
     white(board, [board.buffer(-.4), board.buffer(-.7)])
     calm += [body, local(jaws), man, head, board]

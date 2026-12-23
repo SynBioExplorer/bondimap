@@ -1,8 +1,8 @@
 {
   "_about": "Strata, the art edition: white Sydney over black water, swell running out from Bondi, gold landmarks. 500 x 500 mm in four tiles that snap together. Same area and vertical character as config.json. Run: python run.py strata.json",
   "style": "strata",
-  "_versions": "stacked: everything builds up in steps. sculpted: stepped land, but landmarks and sea life in full detail. detailed: land and roofs use every print layer too. One print project each, all of them in one viewer.",
-  "versions": ["stacked", "sculpted", "detailed"],
+  "_versions": "sculpted: stepped land, with landmarks and sea life in full detail. Also possible, alone or together: stacked (everything builds up in steps) and detailed (land and roofs use every print layer too). One print project each, all of them in one viewer.",
+  "versions": ["sculpted"],
 
   "area": { "bbox": [151.186981, -33.906443, 151.311264, -33.791207] },
 

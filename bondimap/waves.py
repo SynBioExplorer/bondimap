@@ -123,8 +123,8 @@ def crests(ax, count_, sea, sheet, layer, black, white):
     def cut(job):
         at, half, j = job
         g = filled(lines, at - half, at + half)
-        # Every layer stops a little shorter of the frame, and nothing thinner than a line survives.
-        g = g.intersection(sea).intersection(sheet.buffer(-4 * j * layer)).buffer(-0.21).buffer(0.21).simplify(0.015)
+        # Every black layer stops a little shorter of the frame, and nothing thinner than a line survives.
+        g = g.intersection(sea).intersection(sheet.buffer(-4 * min(j, black) * layer)).buffer(-0.21).buffer(0.21).simplify(0.015)
         return [(p, round(j * layer, 3), round((j + 1) * layer, 3)) for p in _poly_parts(g) if p.area > 0.8]
 
     jobs = []

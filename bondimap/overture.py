@@ -8,7 +8,9 @@ and cleaned with buffer(0).
 
 from __future__ import annotations
 
+import hashlib
 import time
+from pathlib import Path
 
 import numpy as np
 import shapely
@@ -56,17 +58,26 @@ def _to_model(cfg: Config, geom):
 
 
 def _load_rows(con, sql, cfg, extra_cols, attempts=5):
+    # Overture deletes a release about two months after publishing it, so every
+    # query result is kept next to the config: rebuilds are quick and keep working
+    # after the pinned release is gone.
+    local = Path(cfg.path.parent, "cache", hashlib.md5(sql.encode()).hexdigest()[:16] + ".parquet")
     # Remote S3 reads occasionally hit a transient DNS / IO error; retry rather
     # than lose a multi-minute build.
     for i in range(attempts):
-        try:
-            rows = con.execute(sql).fetchall()
+        if local.exists():
             break
+        try:
+            local.parent.mkdir(parents=True, exist_ok=True)
+            part = local.with_suffix(".part")
+            con.execute(f"COPY ({sql}) TO '{part}' (FORMAT parquet)")
+            part.rename(local)
         except Exception as exc:
             if i == attempts - 1:
                 raise
             print(f"  Overture query retry {i + 1}/{attempts - 1} after: {str(exc)[:90]}")
             time.sleep(4 * (i + 1))
+    rows = con.execute(f"SELECT * FROM '{local}'").fetchall()
     out = []
     for row in rows:
         geom = wkb.loads(bytes(row[0]))
@@ -141,6 +152,24 @@ def fetch_buildings(cfg: Config):
     return out
 
 
+def fetch_parts(cfg: Config):
+    """-> list of (polygon_model_mm, height_m or None): the separately mapped podiums,
+    setbacks and tops that some buildings consist of."""
+    con = _connect(cfg)
+    sql = f"""
+        SELECT ST_AsWKB(geometry) AS wkb, height, num_floors
+        FROM read_parquet('{_path(cfg, "buildings", "building_part")}',
+                          filename=true, hive_partitioning=1)
+        WHERE {_bbox_where(cfg)} AND NOT coalesce(is_underground, false)
+    """
+    rows = _load_rows(con, sql, cfg, ["height", "num_floors"])
+    con.close()
+    out = [(_slim(p), h or (float(floors) * 3.2 if floors else None))
+           for geom, h, floors in rows for p in _polys(geom)]
+    print(f"Overture  : {len(out)} building part(s)")
+    return out
+
+
 def fetch_roads(cfg: Config):
     """-> list of (linestring_model_mm, class_str)."""
     con = _connect(cfg)
@@ -182,7 +211,7 @@ def _slim(poly, tol_mm=0.04):
 
 def fetch_green(cfg: Config):
     """Parks / forest / grass etc. from base.land and base.land_use -> polygons."""
-    wanted = set(cfg["overture"]["green_subtypes"])
+    wanted = sorted(set(cfg["overture"]["green_subtypes"]))      # a fixed order, so the cache key is too
     quoted = ", ".join(f"'{s}'" for s in wanted)
     con = _connect(cfg)
     out = []

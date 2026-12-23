@@ -1,0 +1,39 @@
+{
+  "_about": "Strata, the art edition: white Sydney over black water, swell running out from Bondi, gold landmarks. 500 x 500 mm in four tiles that snap together. Same area and vertical character as config.json. Run: python run.py strata.json",
+  "style": "strata",
+  "_versions": "sculpted: stepped land, with landmarks and sea life in full detail. Also possible, alone or together: stacked (everything builds up in steps) and detailed (land and roofs use every print layer too). One print project each, all of them in one viewer.",
+  "versions": ["sculpted"],
+
+  "area": { "bbox": [151.186981, -33.906443, 151.311264, -33.791207] },
+
+  "model": {
+    "_comment": "The map is size_mm across and sits on a plinth margin_mm wide, so the piece is size_mm + 2 x margin_mm. corner_radius_mm keeps each tile's outer corner clear of the X1C's 18 x 28 mm front-left no-print zone; below 68 Bambu Studio rejects a centred 250 mm tile.",
+    "size_mm": 480.0,
+    "margin_mm": 10.0,
+    "corner_radius_mm": 72.0,
+    "vertical_exaggeration": 4.0,
+    "building_height_scale": 1.6,
+    "terrain_grid_per_side": 2401,
+    "terrain_smoothing_sigma_px": 0,
+    "base_thickness_mm": 0.0
+  },
+
+  "title": "SYDNEY   33°51′S   151°12′E",
+
+  "colors": {
+    "_comment": "Matte PLA Charcoal and Ivory White; landmarks in Silk+ Gold.",
+    "sea": "#000000",
+    "land": "#FFFFFF",
+    "landmarks": "#F4A925"
+  },
+
+  "elevation": {
+    "zoom": 14,
+    "mapterhorn_url": "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp",
+    "fallback_url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+  },
+
+  "overture": { "release": "2026-12-16.0", "s3_region": "us-west-2" },
+
+  "output": { "dir": "output", "name": "strata" }
+}

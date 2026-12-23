@@ -1,5 +1,8 @@
 # Generated artifacts
 output/
+
+# Local copies of Overture query results
+cache/
 *.3mf
 *.stl
 *.step

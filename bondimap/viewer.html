@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sydney, Strata</title>
+<style>
+  html,body{margin:0;height:100%;background:#d3d1cc;overflow:hidden;
+    font:13px/1.4 "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;color:#1c1c1b}
+  canvas{display:block;width:100vw;height:100vh;touch-action:none}
+  #bar{position:fixed;left:20px;bottom:18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;
+    padding:5px;border-radius:7px;background:#f4f2eee6}
+  #bar div{display:flex;gap:2px}
+  #bar[hidden],#bar div[hidden]{display:none}
+  button{all:unset;cursor:pointer;padding:6px 10px;border-radius:4px;color:#3b3a38}
+  button:hover{background:#0000000f}
+  button[aria-pressed=true]{background:#1c1c1b;color:#fff}
+  button:focus-visible{outline:2px solid #1c1c1b;outline-offset:2px}
+  #load{position:fixed;inset:0;display:grid;place-items:center;font-size:15px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="load">Unpacking the model</div>
+<div id="bar" hidden>
+  <div id="versions" role="group" aria-label="Version"></div>
+  <div id="views" role="group" aria-label="View"></div>
+  <div id="palettes" role="group" aria-label="Filament palette"></div>
+  <div><button id="tiles" aria-pressed="false">Separate tiles</button></div>
+</div>
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}
+</script>
+<script id="data" type="text/plain">__DATA__</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const INDEX = __INDEX__, COLORS = __COLORS__, UNIT = __UNIT__;
+const FULL = 500, SAMPLES = 320;
+let n = 0;                                    // light samples gathered so far
+const PALETTES = {
+  'Black': COLORS,
+  'Navy':  {...COLORS, sea: '#042F56'},
+};
+// name: [camera x, y, z, target x, y, z, field of view]
+const VIEWS = {
+  'Whole':   [640,-420,430, 262,232,0, 30],
+  'Front':   [250,249.9,1130, 250,250,0, 28],
+  'Bondi':   [455, -30, 75, 372, 92,4, 36],
+  'Harbour': [172, 268, 36, 121,230,7, 30],
+  'City':    [ 60, 120, 62, 131,222,6, 30],
+  'Sea life': [482, 128, 92, 446,238,5, 40],
+};
+
+// ---- geometry ----------------------------------------------------------------
+const packed = Uint8Array.from(atob(document.getElementById('data').textContent), c => c.charCodeAt(0));
+document.getElementById('data').remove();
+const raw = new Uint8Array(await new Response(new Blob([packed]).stream()
+  .pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+
+function unpack(at, n, out, scale) {          // byte planes -> deltas -> values, three columns
+  for (let k = 0; k < 3; k++) {
+    const b = at + k * 4 * n; let v = 0;
+    for (let i = 0; i < n; i++) {
+      v += raw[b+i] | raw[b+n+i] << 8 | raw[b+2*n+i] << 16 | raw[b+3*n+i] << 24;
+      out[3*i+k] = v * scale;
+    }
+  }
+  return out;
+}
+
+const scene = new THREE.Scene(), versions = {}, tiles = {}, materials = {};
+for (const g of INDEX) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(unpack(g.at, g.nv, new Float32Array(3*g.nv), 1/UNIT), 3));
+  geo.setIndex(new THREE.BufferAttribute(unpack(g.at + 12*g.nv, g.nf, new Uint32Array(3*g.nf), 1), 1));
+  // Shading is flat, but three.js needs some normal to place shadows; without one they vanish.
+  geo.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(3*g.nv).fill(73), 3, true));
+  const key = g.name in COLORS ? g.name : 'landmarks', gold = key === 'landmarks';
+  materials[key] ??= new THREE.MeshStandardMaterial({flatShading: true, side: THREE.DoubleSide,
+    shadowSide: THREE.BackSide, roughness: gold ? .42 : .9, metalness: gold ? .55 : 0});
+  const m = new THREE.Mesh(geo, materials[key]);
+  m.castShadow = m.receiveShadow = true;
+  const version = versions[g.version] ??= scene.add(new THREE.Group()).children.at(-1);
+  (tiles[g.version + ' ' + g.tile] ??= version.add(new THREE.Group()).children.at(-1)).add(m);
+}
+function version(name) { for (const k in versions) versions[k].visible = k === name; n = 0; }
+
+// The hairline between two tiles looks into the dark, not through to the table.
+const seams = scene.add(new THREE.Group()).children.at(-1);
+for (const [w, h] of [[FULL - 2, 1], [1, FULL - 2]]) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({color: 0}));
+  m.position.set(FULL/2, FULL/2, .1); seams.add(m);
+}
+
+// ---- light: a soft sun from the north-west and an even sky, integrated by sampling ----
+const SUN = new THREE.Vector3(-.62, .52, .72).normalize(), SUN_E = .80, SKY = .40, BOUNCE = .04, TABLE = .52;
+const table = new THREE.Mesh(new THREE.CircleGeometry(6000, 64),
+  new THREE.MeshStandardMaterial({color: new THREE.Color(TABLE, TABLE*.985, TABLE*.955), roughness: 1}));
+table.receiveShadow = true; scene.add(table);
+scene.background = table.material.color.clone().multiplyScalar(SUN_E*SUN.z + SKY + BOUNCE);
+scene.add(new THREE.AmbientLight(0xffffff, Math.PI*BOUNCE));
+const lamp = (color, intensity) => {
+  const l = new THREE.DirectionalLight(color, intensity);
+  l.castShadow = true; l.shadow.mapSize.set(4096, 4096); l.shadow.bias = -.00004;
+  scene.add(l, l.target); return l;
+};
+const sun = lamp(0xfff3e2, Math.PI*SUN_E), sky = lamp(0xf4f8ff, 2*Math.PI*SKY);
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({canvas, preserveDrawingBuffer: true, powerPreference: 'high-performance'});
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap;
+renderer.autoClear = false;
+const camera = new THREE.PerspectiveCamera(32, 1, 1, 9000); camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, canvas);
+Object.assign(controls, {enableDamping: true, maxPolarAngle: 1.5, minDistance: 12, maxDistance: 2500});
+
+// ---- accumulation --------------------------------------------------------------
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), flat = new THREE.Camera();
+quad.frustumCulled = false;
+const pass = (fragmentShader, uniforms, extra) => new THREE.ShaderMaterial({uniforms, depthTest: false, depthWrite: false,
+  vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader, ...extra});
+const add = pass('uniform sampler2D t;varying vec2 u;void main(){gl_FragColor=vec4(texture2D(t,u).rgb,1.);}', {t: {}},
+  {blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor});
+const show = pass(`uniform sampler2D t;uniform float n;varying vec2 u;
+  void main(){vec3 c=texture2D(t,u).rgb/n*1.02; c=c*(1.+c*.12)/(1.+c*.42)*1.22;
+  c=mix(12.92*c,1.055*pow(max(c,0.),vec3(1./2.4))-.055,step(.0031308,c)); gl_FragColor=vec4(c,1.);}`, {t: {}, n: {value: 1}});
+let frame, sum, aperture = 0;
+const draw = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); renderer.render(quad, flat); };
+
+function resize(w = innerWidth, h = innerHeight, ratio = Math.min(devicePixelRatio, 2)) {
+  renderer.setPixelRatio(ratio); renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  const W = Math.round(w*ratio), H = Math.round(h*ratio);
+  frame?.dispose(); sum?.dispose();
+  frame = new THREE.WebGLRenderTarget(W, H, {type: THREE.HalfFloatType});
+  sum = new THREE.WebGLRenderTarget(W, H, {type: THREE.FloatType, depthBuffer: false,
+    minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter});
+  add.uniforms.t.value = frame.texture; show.uniforms.t.value = sum.texture; n = 0;
+}
+const halton = (i, b) => { let f = 1, r = 0; for (i++; i > 0; i = Math.floor(i/b)) { f /= b; r += f*(i%b); } return r; };
+
+// Fit the shadow maps to the part of the piece in view.
+const ray = new THREE.Raycaster(), ground = new THREE.Plane(new THREE.Vector3(0, 0, 1), -6);
+function visible() {
+  const b = new THREE.Box2(), p = new THREE.Vector3(), lo = -40, hi = FULL + 40;
+  camera.updateMatrixWorld();
+  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) {
+    ray.setFromCamera(new THREE.Vector2(x, y), camera);
+    if (!ray.ray.intersectPlane(ground, p)) ray.ray.at(3000, p);
+    b.expandByPoint(new THREE.Vector2(THREE.MathUtils.clamp(p.x, lo, hi), THREE.MathUtils.clamp(p.y, lo, hi)));
+  }
+  const c = b.getCenter(new THREE.Vector2()), r = b.getSize(new THREE.Vector2()).length()/2 + 30;
+  return {c: new THREE.Vector3(c.x, c.y, 6), r};
+}
+function aim(light, dir, {c, r}, i) {
+  const texel = 2*r/4096, s = light.shadow.camera;
+  light.target.position.copy(c).add(new THREE.Vector3(halton(i, 5)*texel, halton(i, 7)*texel, 0));
+  light.position.copy(light.target.position).addScaledVector(dir, r + 60);
+  light.target.updateMatrixWorld();
+  Object.assign(s, {left: -r, right: r, top: r, bottom: -r, near: 1, far: 2*r + 120}); s.updateProjectionMatrix();
+}
+const eye = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
+function sample() {
+  const W = frame.width, H = frame.height, area = visible();
+  // sun disc, 5 degrees across
+  const a = 2*Math.PI*halton(n, 3), q = .045*Math.sqrt(halton(n, 2));
+  aim(sun, SUN.clone().add(new THREE.Vector3(Math.cos(a)*q, Math.sin(a)*q, 0)).normalize(), area, n);
+  // sky dome, uniform over the hemisphere; first sample overhead so moving frames look calm
+  const z = n ? Math.max(.03, 1 - halton(n, 2)) : .92, f = 2*Math.PI*halton(n, 3) + 1, s = Math.sqrt(1 - z*z);
+  aim(sky, new THREE.Vector3(Math.cos(f)*s, Math.sin(f)*s, z), area, n + 11);
+  camera.setViewOffset(W, H, halton(n, 2) - .5, halton(n, 3) - .5, W, H);
+  if (aperture) {                                    // thin lens focused on the orbit target
+    eye.copy(camera.position); camera.matrixWorld.extractBasis(right, up, new THREE.Vector3());
+    const t = 2*Math.PI*halton(n, 5), l = aperture*Math.sqrt(halton(n, 7));
+    camera.position.addScaledVector(right, Math.cos(t)*l).addScaledVector(up, Math.sin(t)*l); camera.lookAt(controls.target);
+  }
+  renderer.setRenderTarget(frame); renderer.clear(); renderer.render(scene, camera);
+  if (aperture) { camera.position.copy(eye); camera.lookAt(controls.target); }
+  camera.clearViewOffset();
+  renderer.setRenderTarget(sum); if (!n) { renderer.setClearColor(0, 0); renderer.clear(); }
+  draw(add, sum); n++;
+}
+const present = () => { show.uniforms.n.value = n; draw(show, null); };
+
+// ---- controls ------------------------------------------------------------------
+function look(v) {
+  camera.position.set(v[0], v[1], v[2]); controls.target.set(v[3], v[4], v[5]);
+  camera.fov = v[6]; camera.updateProjectionMatrix(); controls.update(); n = 0;
+}
+function paint(p) {
+  for (const k in materials) materials[k].color.set(p[k]).multiplyScalar(k === 'landmarks' ? 1 : .86).addScalar(k === 'landmarks' ? 0 : .012);
+  n = 0;
+}
+function choices(id, options, pick) {
+  const box = document.getElementById(id);
+  for (const [name, value] of Object.entries(options)) {
+    const b = document.createElement('button'); b.textContent = name; b.setAttribute('aria-pressed', !box.children.length);
+    b.onclick = () => { for (const o of box.children) o.setAttribute('aria-pressed', o === b); pick(value); };
+    box.append(b);
+  }
+  pick(Object.values(options)[0]);
+}
+function separate(gap) {
+  for (const k in tiles) { const m = k.match(/r(\d)c(\d)$/); if (m) tiles[k].position.set((m[2]*2-1)*gap, (m[1]*2-1)*gap, 0); }
+  seams.visible = !gap; n = 0;
+}
+resize();
+choices('views', VIEWS, look); choices('palettes', PALETTES, paint);
+choices('versions', Object.fromEntries(Object.keys(versions).map(k => [k[0].toUpperCase() + k.slice(1), k])), version);
+document.getElementById('versions').hidden = Object.keys(versions).length < 2;
+document.getElementById('tiles').onclick = e => {
+  const on = e.target.getAttribute('aria-pressed') !== 'true'; e.target.setAttribute('aria-pressed', on); separate(on ? 9 : 0); };
+document.getElementById('load').remove(); document.getElementById('bar').hidden = false;
+addEventListener('resize', () => live && resize());
+controls.addEventListener('change', () => { n = 0; });
+let live = true;
+(function loop() { requestAnimationFrame(loop); if (!live) return; controls.update(); if (n < SAMPLES) { sample(); present(); } })();
+
+// Scripted stills: await still([x,y,z, tx,ty,tz, fov], {w, h, samples, aperture})
+window.still = async (v, {w = 1600, h = 1100, samples = 200, lens = 0} = {}) => {
+  live = false; document.getElementById('bar').hidden = true; resize(w, h, 1); look(v); aperture = lens; const t = performance.now();
+  while (n < samples) { sample(); if (n % 16 === 0) await new Promise(r => setTimeout(r)); }
+  present(); aperture = 0; return `${n} samples in ${((performance.now() - t)/1000).toFixed(1)} s`;
+};
+Object.assign(window, {paint: k => paint(PALETTES[k]), separate, version, ready: true});
+</script>
+</body>
+</html>
